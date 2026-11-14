@@ -1,17 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
-import 'package:app_acessibilidade_urbana/main.dart';
-import 'package:app_acessibilidade_urbana/services/occurrence_provider.dart';
+import 'package:nome_do_seu_projeto/main.dart';
+import 'package:nome_do_seu_projeto/features/settings/presentation/controllers/text_size_controller.dart';
 
 void main() {
   testWidgets('App smoke test', (WidgetTester tester) async {
+    final textSizeController = TextSizeController();
     await tester.pumpWidget(
-      ChangeNotifierProvider(
-        create: (_) => OccurrenceProvider(),
-        child: const AcessibilidadeUrbanaApp(),
-      ),
+      UrbInclusivaApp(textSizeController: textSizeController),
     );
 
-    expect(find.byType(AcessibilidadeUrbanaApp), findsOneWidget);
+    expect(find.byType(UrbInclusivaApp), findsOneWidget);
   });
 }
