@@ -1,5 +1,3 @@
-import 'package:dio/dio.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -9,7 +7,6 @@ enum LocationFailure {
   permissionDenied, // pessoa negou a permissão
   permissionDeniedForever, // negou e marcou "não perguntar novamente"
   unavailable, // GPS ligado e permitido, mas não deu para obter (timeout etc.)
-  apiKeyMissing, // Chave da API do Google Maps não informada no .env
 }
 
 /// Erro com mensagem pronta para mostrar na tela.
@@ -23,32 +20,13 @@ class LocationException implements Exception {
   String toString() => 'LocationException($failure): $message';
 }
 
-/// Serviços de localização utilizando a API do Google Maps e geolocalização.
+/// Esconde o pacote `geolocator` atrás de uma classe nossa.
 ///
-/// Permite obter a posição atual e dados de geocodificação integrando com a
-/// Google Maps API usando a chave definida no `.env` (`GOOGLE_MAPS_API_KEY`).
+/// A posição vem SEMPRE do GPS do aparelho. O mapa (OpenStreetMap) não tem
+/// nada a ver com isso: ele só desenha o fundo. Fica no `core` porque o mapa
+/// E o formulário de registro precisam da localização.
 class LocationService {
-  LocationService({Dio? dio}) : _dio = dio ?? Dio();
-
-  final Dio _dio;
-
-  /// Retorna a chave da API do Google Maps a partir do arquivo `.env`
-  /// ou de variáveis de ambiente.
-  String? get googleMapsApiKey {
-    if (dotenv.isInitialized) {
-      final key = dotenv.env['GOOGLE_MAPS_API_KEY'];
-      if (key != null && key.trim().isNotEmpty) {
-        return key.trim();
-      }
-    }
-    const envKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
-    if (envKey.isNotEmpty) {
-      return envKey;
-    }
-    return null;
-  }
-
-  /// Devolve a posição atual utilizando a API do Google Maps (ou fallback nativo com Geolocator).
+  /// Devolve a posição atual ou lança [LocationException].
   Future<LatLng> getCurrentPosition() async {
     // 1) O GPS do aparelho está ligado?
     if (!await Geolocator.isLocationServiceEnabled()) {
@@ -78,20 +56,7 @@ class LocationService {
       );
     }
 
-    // 3) Tenta utilizar a API do Google Maps Geolocation se a chave estiver configurada
-    final apiKey = googleMapsApiKey;
-    if (apiKey != null && apiKey.isNotEmpty) {
-      try {
-        final googleLocation = await _getLocationFromGoogleMaps(apiKey);
-        if (googleLocation != null) {
-          return googleLocation;
-        }
-      } catch (_) {
-        // Se a chamada para a API do Google Maps falhar, prossegue com o fallback do Geolocator
-      }
-    }
-
-    // 4) Fallback para Geolocator nativo (limite de 10 s)
+    // 3) Pede a posição ao GPS (limite de 10 s).
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
@@ -106,81 +71,6 @@ class LocationService {
         'Não foi possível obter sua localização. Tente novamente.',
       );
     }
-  }
-
-  /// Requisita as coordenadas atuais através da Google Maps Geolocation API.
-  Future<LatLng?> _getLocationFromGoogleMaps(String apiKey) async {
-    final url =
-        'https://www.googleapis.com/geolocation/v1/geolocate?key=$apiKey';
-    final response = await _dio.post(
-      url,
-      data: {},
-      options: Options(
-        sendTimeout: const Duration(seconds: 5),
-        receiveTimeout: const Duration(seconds: 5),
-      ),
-    );
-
-    if (response.statusCode == 200 && response.data != null) {
-      final location = response.data['location'];
-      if (location != null &&
-          location['lat'] != null &&
-          location['lng'] != null) {
-        return LatLng(
-          (location['lat'] as num).toDouble(),
-          (location['lng'] as num).toDouble(),
-        );
-      }
-    }
-    return null;
-  }
-
-  /// Obtém o endereço formatado a partir de coordenadas usando a Google Maps Geocoding API.
-  Future<String?> getAddressFromCoordinates(LatLng position) async {
-    final apiKey = googleMapsApiKey;
-    if (apiKey == null || apiKey.isEmpty) return null;
-
-    try {
-      final url =
-          'https://maps.googleapis.com/maps/api/geocode/json?latlng=${position.latitude},${position.longitude}&key=$apiKey';
-      final response = await _dio.get(url);
-
-      if (response.statusCode == 200 && response.data != null) {
-        final results = response.data['results'] as List?;
-        if (results != null && results.isNotEmpty) {
-          return results[0]['formatted_address'] as String?;
-        }
-      }
-    } catch (_) {
-      // Falha ao obter endereço via Google Maps Geocoding API
-    }
-    return null;
-  }
-
-  /// Obtém as coordenadas a partir de um endereço usando a Google Maps Geocoding API.
-  Future<LatLng?> getCoordinatesFromAddress(String address) async {
-    final apiKey = googleMapsApiKey;
-    if (apiKey == null || apiKey.isEmpty) return null;
-
-    try {
-      final url =
-          'https://maps.googleapis.com/maps/api/geocode/json?address=${Uri.encodeComponent(address)}&key=$apiKey';
-      final response = await _dio.get(url);
-
-      if (response.statusCode == 200 && response.data != null) {
-        final results = response.data['results'] as List?;
-        if (results != null && results.isNotEmpty) {
-          final location = results[0]['geometry']['location'];
-          return LatLng(
-            (location['lat'] as num).toDouble(),
-            (location['lng'] as num).toDouble(),
-          );
-        }
-      }
-    } catch (_) {
-      // Falha ao obter coordenadas via Google Maps Geocoding API
-    }
-    return null;
   }
 
   /// Abre os ajustes do app (para liberar a permissão bloqueada).

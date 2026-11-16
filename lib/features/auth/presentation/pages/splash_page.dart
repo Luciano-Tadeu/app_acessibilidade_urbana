@@ -39,15 +39,19 @@ class _SplashPageState extends State<SplashPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.brandPrimary,
+      backgroundColor: AppColors.bgPrincipal,
       body: Center(
         child: Semantics(
           label: 'Carregando ${AppConstants.appName}',
-          child: const Column(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // TODO: trocar pelo logo (Image.asset) quando o asset existir.
-              Icon(Icons.accessible_forward, size: 96, color: AppColors.alertAction),
+              Image.asset(
+                'assets/images/logo_app.png',
+                width: 96,
+                height: 96,
+                fit: BoxFit.contain,
+              ),
               SizedBox(height: 16),
               Text(
                 AppConstants.appName,

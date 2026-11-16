@@ -5,16 +5,16 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
+import '../../../../core/constants/map_tiles.dart';
 import '../../../../core/services/location_service.dart';
 import '../widgets/map_action_buttons.dart';
 import '../widgets/user_location_marker.dart';
 
-/// Tela principal: mapa + botões flutuantes.
+/// Tela principal: mapa (OpenStreetMap) + botões flutuantes.
 ///
 /// Por enquanto o estado fica aqui mesmo (StatefulWidget + setState), porque
-/// é pouco: a posição do usuário e se estamos buscando-a. Quando entrarem os
-/// pinos e o filtro, esse estado vai para um controller (ChangeNotifier),
-/// como o TextSizeController.
+/// é pouco. Quando entrarem os pinos e o filtro, esse estado vai para um
+/// controller (ChangeNotifier), como o TextSizeController.
 class MapHomePage extends StatefulWidget {
   const MapHomePage({super.key});
 
@@ -23,13 +23,10 @@ class MapHomePage extends StatefulWidget {
 }
 
 class _MapHomePageState extends State<MapHomePage> {
-  // Tile layer do Google Maps (Roadmap).
-  static const String _tileUrl =
-      'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}';
-
-  // TROQUE pelo applicationId do app (android/app/build.gradle).
-  // Os servidores de mapa usam isso para identificar quem está pedindo tiles.
-  static const String _appPackageName = 'com.example.app_acessibilidade_urbana';
+  // Identifica o app para os servidores de mapa (cabeçalho User-Agent).
+  // Precisa ser ÚNICO: valores genéricos como "com.example.algo" são
+  // bloqueados. Não precisa ser igual ao applicationId.
+  static const String _userAgentId = 'br.com.urbinclusiva.app';
 
   // Controla o mapa por código (mover a câmera, dar zoom).
   final MapController _mapController = MapController();
@@ -46,7 +43,7 @@ class _MapHomePageState extends State<MapHomePage> {
 
   // ---------------------------------------------------------------- ações
 
-  /// Busca a posição e leva a câmera até ela.
+  /// Busca a posição pelo GPS e leva a câmera até ela.
   ///
   /// [silent] = true: não mostra mensagem de erro (usado na abertura do app,
   /// para não incomodar; o mapa simplesmente fica em Cuiabá).
@@ -109,33 +106,50 @@ class _MapHomePageState extends State<MapHomePage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
+    final statusBarHeight = MediaQuery.viewPaddingOf(context).top;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       // Ícones claros (hora, bateria) sobre a barra de status azul.
-      value: SystemUiOverlayStyle.light,
+
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
       child: Scaffold(
         // Aparece atrás da barra de status, como no Figma.
         backgroundColor: scheme.primary,
-        body: SafeArea(
-          bottom: false, // o mapa vai até o fim da tela
-          // Stack = camadas empilhadas: mapa embaixo, botões por cima.
-          child: Stack(
-            children: [
-              Positioned.fill(child: _buildMap()),
+        body: Stack(
+          children: [
+            Positioned.fill(child: _buildMap()),
 
-              // Botões no canto inferior direito, acima da barra de gestos.
-              Positioned(
-                right: 16,
-                bottom: 16 + MediaQuery.paddingOf(context).bottom,
-                child: MapActionButtons(
-                  isLocating: _isLocating,
-                  onLocate: _locateUser,
-                  onZoomIn: () => _zoomBy(1),
-                  onZoomOut: () => _zoomBy(-1),
-                  onNewReport: _openReportForm,
+            // Complemento arredondado da barra de status por cima do mapa
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                height: statusBarHeight + 10, // Altura da "aba" arredondada que desce sobre o mapa
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(24),
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+
+            // Botões no canto inferior direito, acima da barra de gestos.
+            Positioned(
+              right: 16,
+              bottom: 16 + MediaQuery.paddingOf(context).bottom,
+              child: MapActionButtons(
+                isLocating: _isLocating,
+                onLocate: _locateUser,
+                onZoomIn: () => _zoomBy(1),
+                onZoomOut: () => _zoomBy(-1),
+                onNewReport: _openReportForm,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -152,7 +166,7 @@ class _MapHomePageState extends State<MapHomePage> {
         initialZoom: AppConstants.defaultZoom,
         minZoom: AppConstants.minZoom,
         maxZoom: AppConstants.maxZoom,
-        // Gira o mapa só com 2 dedos seria confuso: desligamos a rotação.
+        // Girar o mapa com 2 dedos seria confuso: desligamos a rotação.
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
@@ -161,11 +175,13 @@ class _MapHomePageState extends State<MapHomePage> {
         onMapReady: () => _locateUser(silent: true),
       ),
       children: [
-        // Camada 1: o desenho do mapa (Google Maps).
+        // Camada 1: o desenho do mapa (tiles do CARTO Voyager, ou OSM sem chave).
         TileLayer(
-          urlTemplate: _tileUrl,
-          retinaMode: RetinaMode.isHighDensity(context),
-          userAgentPackageName: _appPackageName,
+          urlTemplate: MapTiles.urlTemplate,
+          userAgentPackageName: _userAgentId,
+          maxNativeZoom: MapTiles.maxNativeZoom,
+          retinaMode:
+              MapTiles.supportsRetina && RetinaMode.isHighDensity(context),
         ),
 
         // Camada 2: bolinha azul da posição do usuário (se já soubermos).
@@ -181,13 +197,10 @@ class _MapHomePageState extends State<MapHomePage> {
             ],
           ),
 
-        // Créditos do Google Maps.
-        RichAttributionWidget(
-          alignment: AttributionAlignment.bottomLeft,
-          showFlutterMapAttribution: false,
-          attributions: const [
-            TextSourceAttribution('© Google Maps'),
-          ],
+        // Créditos obrigatórios (OpenStreetMap e CARTO), sempre visíveis.
+        SimpleAttributionWidget(
+          source: Text(MapTiles.attribution),
+          alignment: Alignment.bottomLeft,
         ),
       ],
     );
