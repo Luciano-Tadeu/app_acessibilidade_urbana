@@ -17,6 +17,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_map: ^8.3.2
+  flutter_svg: ^2.3.4
   geolocator: ^14.1.2
   google_fonts: ^8.2.1
   image_picker: ^1.2.4
@@ -33,3 +34,6 @@ flutter:
   uses-material-design: true
   assets:
   - assets/images/logo_app.png
+  - assets/images/logo_app.svg
+  - assets/images/pin_marker.svg
+  - assets/images/cone_icon.svg
