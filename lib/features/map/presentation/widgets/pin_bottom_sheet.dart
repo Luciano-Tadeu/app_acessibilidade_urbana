@@ -68,10 +68,16 @@ class PinBottomSheet extends StatelessWidget {
             _InfoCard(obstacle: obstacle, stackCoords: isLargeText),
             const SizedBox(height: 16),
 
-            Text(
-              'Este obstáculo ainda está aí?',
-              textAlign: TextAlign.center,
-              style: textTheme.bodyMedium?.copyWith(color: muted),
+            // O SizedBox dá ao texto a largura TODA. Sem ele, o texto teria só
+            // a largura das próprias letras (a coluna alinha tudo à esquerda)
+            // e o `textAlign: center` não teria onde centralizar.
+            SizedBox(
+              width: double.infinity,
+              child: Text(
+                'Este obstáculo ainda está aí?',
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(color: muted),
+              ),
             ),
             const SizedBox(height: 12),
             _VoteButtons(

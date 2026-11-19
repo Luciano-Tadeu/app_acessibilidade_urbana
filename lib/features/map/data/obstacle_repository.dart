@@ -8,9 +8,13 @@ import 'models/obstacle.dart';
 /// de teste ([MockObstacleRepository]); depois será a API. Trocar um pelo
 /// outro não exige mexer na tela.
 abstract class ObstacleRepository {
-  /// Obstáculos ao redor de [center], dentro de [radiusMeters] metros.
+  /// Os obstáculos num círculo: ao redor de [center], até [radiusMeters]
+  /// metros, no máximo [limit] deles (os mais próximos do centro primeiro).
+  ///
+  /// Quem filtra por área é o SERVIDOR (no PostGIS). O app nunca baixa tudo.
   Future<List<Obstacle>> fetchNearby({
     required LatLng center,
     required int radiusMeters,
+    required int limit,
   });
 }

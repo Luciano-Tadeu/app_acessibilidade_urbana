@@ -13,6 +13,7 @@ import 'features/map/presentation/pages/map_home_page.dart';
 import 'features/report/presentation/pages/report_form_page.dart';
 import 'features/settings/presentation/controllers/text_size_controller.dart';
 import 'features/settings/presentation/pages/settings_page.dart';
+import 'core/widgets/status_bar_cap.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -95,7 +96,13 @@ class UrbInclusivaApp extends StatelessWidget {
             data: media.copyWith(
               textScaler: TextScaler.linear(systemScale * userScale),
             ),
-            child: child!,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child!, // todas as telas, o menu lateral, etc.
+                const Positioned(top: 0, left: 0, right: 0, child: StatusBarCap()),
+              ],
+            ),
           );
         },
       ),

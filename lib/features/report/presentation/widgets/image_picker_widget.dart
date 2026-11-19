@@ -210,21 +210,27 @@ class _Preview extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: onChange,
-              icon: const Icon(Icons.photo_camera),
-              label: const Text('Trocar foto'),
-            ),
-            TextButton.icon(
-              onPressed: onRemove,
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('Remover'),
-            ),
-          ],
+        // Largura total + centralizado: o Wrap só ocupa o espaço dos botões;
+        // sem o SizedBox, o `alignment` não teria onde centralizar.
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: onChange,
+                icon: const Icon(Icons.photo_camera),
+                label: const Text('Trocar foto'),
+              ),
+              TextButton.icon(
+                onPressed: onRemove,
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Remover'),
+              ),
+            ],
+          ),
         ),
       ],
     );

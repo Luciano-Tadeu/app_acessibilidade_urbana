@@ -4,18 +4,16 @@ import '../../../core/constants/obstacle_category.dart';
 import 'models/obstacle.dart';
 import 'obstacle_repository.dart';
 
-/// Dados de teste: 5 obstáculos perto da UFMT, sem precisar do backend.
-class MockObstacleRepository implements ObstacleRepository {
-  @override
-  Future<List<Obstacle>> fetchNearby({
-    required LatLng center,
-    required int radiusMeters,
-  }) async {
-    // Simula o tempo de uma chamada de rede.
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+/// "Banco de dados" de faz de conta, guardado na memória (some quando o app
+/// fecha). O formulário de registro também grava aqui, então um obstáculo
+/// novo aparece no mapa como apareceria vindo do servidor.
+abstract final class MockObstacleStore {
+  static final List<Obstacle> items = _seed();
 
+  static List<Obstacle> _seed() {
     final now = DateTime.now();
     return [
+      // Perto da UFMT
       Obstacle(
         id: '1',
         category: ObstacleCategory.badRamp,
@@ -51,6 +49,54 @@ class MockObstacleRepository implements ObstacleRepository {
         longitude: -56.0645,
         createdAt: now.subtract(const Duration(minutes: 40)),
       ),
+
+      // Mais longe (alguns km): servem para testar o raio ao arrastar o mapa.
+      Obstacle(
+        id: '6',
+        category: ObstacleCategory.brokenSidewalk,
+        latitude: -15.5990,
+        longitude: -56.0960,
+        createdAt: now.subtract(const Duration(days: 2)),
+      ),
+      Obstacle(
+        id: '7',
+        category: ObstacleCategory.missingRamp,
+        latitude: -15.6380,
+        longitude: -56.0990,
+        createdAt: now.subtract(const Duration(days: 4)),
+      ),
+      Obstacle(
+        id: '8',
+        category: ObstacleCategory.roadWork,
+        latitude: -15.5700,
+        longitude: -56.0800,
+        createdAt: now.subtract(const Duration(hours: 12)),
+      ),
     ];
+  }
+}
+
+/// Faz de conta do servidor: filtra a lista em memória pelo raio.
+/// A API real fará o mesmo no PostGIS.
+class MockObstacleRepository implements ObstacleRepository {
+  @override
+  Future<List<Obstacle>> fetchNearby({
+    required LatLng center,
+    required int radiusMeters,
+    required int limit,
+  }) async {
+    // Simula o tempo de uma chamada de rede.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+
+    const distance = Distance();
+    double metersTo(Obstacle o) =>
+        distance.as(LengthUnit.Meter, center, o.position);
+
+    final inside = MockObstacleStore.items
+        .where((o) => metersTo(o) <= radiusMeters)
+        .toList()
+      ..sort((a, b) => metersTo(a).compareTo(metersTo(b))); // mais perto antes
+
+    return inside.take(limit).toList();
   }
 }

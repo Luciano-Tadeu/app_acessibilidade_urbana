@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../../core/widgets/status_bar_cap.dart';
+
 /// Menu lateral: logo, "Configurações do App" e "Sair".
 ///
 /// Widget "burro": ele só fecha o menu e avisa qual item foi tocado. Quem faz
@@ -37,17 +39,15 @@ class CustomDrawer extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Faixa azul sob a barra de status, como no Figma: sem ela, os
-          // ícones brancos (hora, bateria) sumiriam sobre o fundo claro.
-          Container(
-            height: MediaQuery.paddingOf(context).top,
-            color: scheme.primary,
-          ),
+          // A faixa azul da barra de status é desenhada na raiz do app, POR
+          // CIMA do menu (como no Figma). Por isso o conteúdo do menu só
+          // precisa começar abaixo dela.
           Expanded(
             child: SafeArea(
-              top: false, // o topo já foi tratado acima
+              top: true, // desce o tamanho da barra de status
               child: ListView(
-                padding: EdgeInsets.zero,
+                // + a altura extra da faixa (StatusBarCap.extraHeight)
+                padding: const EdgeInsets.only(top: StatusBarCap.extraHeight),
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
@@ -60,7 +60,6 @@ class CustomDrawer extends StatelessWidget {
                   ),
                   const Center(child: _Logo()),
                   const SizedBox(height: 24),
-
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                     minVerticalPadding: 16,

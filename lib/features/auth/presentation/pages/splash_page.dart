@@ -52,17 +52,28 @@ class _SplashPageState extends State<SplashPage> {
                 height: 96,
                 fit: BoxFit.contain,
               ),
-              SizedBox(height: 16),
-              Text(
-                AppConstants.appName,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 32,
-                  fontWeight: FontWeight.w800,
+              const SizedBox(height: 16),
+              const Text.rich(
+                TextSpan(
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  children: [
+                    TextSpan(
+                      text: 'Urb', // Ex: primeira metade de AppConstants.appName
+                      style: TextStyle(color: AppColors.alertHover),
+                    ),
+                    TextSpan(
+                      text: 'Inclusiva', // Ex: segunda metade de AppConstants.appName
+                      style: TextStyle(color: AppColors.brandPrimary), // Sua segunda cor
+                    ),
+                  ],
                 ),
               ),
-              SizedBox(height: 32),
-              CircularProgressIndicator(color: AppColors.alertAction),
+
+              const SizedBox(height: 32),
+              const CircularProgressIndicator(color: AppColors.alertAction),
             ],
           ),
         ),

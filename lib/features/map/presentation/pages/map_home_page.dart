@@ -1,15 +1,19 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
 import '../../../../core/constants/map_tiles.dart';
 import '../../../../core/constants/obstacle_category.dart';
 import '../../../../core/services/location_service.dart';
+import '../../../../core/widgets/status_bar_cap.dart';
 import '../../data/mock_obstacle_repository.dart';
 import '../../data/models/obstacle.dart';
 import '../../data/obstacle_repository.dart';
@@ -48,6 +52,18 @@ class _MapHomePageState extends State<MapHomePage> {
   final ObstacleRepository _obstacleRepository = MockObstacleRepository();
   List<Obstacle> _obstacles = const [];
 
+  // Área que JÁ pedimos ao servidor (centro e raio em metros). Enquanto a
+  // parte visível do mapa estiver dentro dela, não pedimos de novo.
+  LatLng? _loadedCenter;
+  double _loadedRadius = 0;
+
+  // Numera os pedidos: se uma resposta velha chegar depois de uma nova,
+  // ela é ignorada.
+  int _requestId = 0;
+
+  // "Espera o mapa parar de mexer" antes de pedir obstáculos.
+  Timer? _cameraTimer;
+
   // Chave do Scaffold: é por ela que abrimos o painel de detalhes.
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
@@ -75,13 +91,8 @@ class _MapHomePageState extends State<MapHomePage> {
   bool _isLocating = false;
 
   @override
-  void initState() {
-    super.initState();
-    _loadObstacles();
-  }
-
-  @override
   void dispose() {
+    _cameraTimer?.cancel();
     _selected.dispose();
     _mapController.dispose();
     super.dispose();
@@ -133,22 +144,63 @@ class _MapHomePageState extends State<MapHomePage> {
       ..showSnackBar(SnackBar(content: Text(error.message), action: action));
   }
 
-  /// Busca os obstáculos e guarda na lista; o `setState` redesenha os pinos.
-  Future<void> _loadObstacles() async {
+  /// A câmera mexeu (arrastou, deu zoom, foi até a pessoa...). Esperamos ela
+  /// PARAR por um instante e só então vemos se precisa buscar. Sem essa
+  /// espera, pediríamos ao servidor dezenas de vezes por segundo.
+  void _onCameraChanged(MapCamera camera, bool hasGesture) {
+    _cameraTimer?.cancel();
+    _cameraTimer = Timer(AppConstants.cameraSettleDelay, _refreshObstacles);
+  }
+
+  /// Busca os obstáculos da área que a pessoa está vendo.
+  ///
+  /// [force] = true ignora a regra "já tenho essa área" (usado ao abrir o app
+  /// e depois de registrar um obstáculo novo).
+  Future<void> _refreshObstacles({bool force = false}) async {
+    const distance = Distance();
+    final camera = _mapController.camera;
+    final center = camera.center;
+
+    // "Raio de visão": do centro da tela até o canto de cima à direita.
+    final viewRadius = distance.as(
+      LengthUnit.Meter,
+      center,
+      camera.visibleBounds.northEast,
+    );
+
+    // A parte visível ainda cabe inteira dentro do que já foi carregado?
+    final loadedCenter = _loadedCenter;
+    if (!force && loadedCenter != null) {
+      final drift = distance.as(LengthUnit.Meter, loadedCenter, center);
+      if (drift + viewRadius <= _loadedRadius) return; // nada a fazer
+    }
+
+    // Pede um pouco além do visível (para o próximo arrastar já ter dados),
+    // mas nunca mais que o limite.
+    final radius = math.min(
+      viewRadius * AppConstants.loadBufferFactor,
+      AppConstants.maxLoadRadiusMeters.toDouble(),
+    );
+
+    final requestId = ++_requestId;
     try {
       final obstacles = await _obstacleRepository.fetchNearby(
-        center: const LatLng(
-          AppConstants.fallbackLat,
-          AppConstants.fallbackLng,
-        ),
-        radiusMeters: AppConstants.nearbyRadiusMeters,
+        center: center,
+        radiusMeters: radius.round(),
+        limit: AppConstants.maxPinsOnMap,
       );
-      debugPrint('Obstáculos carregados: ${obstacles.length}');
-      if (!mounted) return;
+
+      // Chegou depois de outro pedido mais novo, ou a tela fechou: descarta.
+      if (!mounted || requestId != _requestId) return;
+
+      debugPrint(
+        'Obstáculos carregados: ${obstacles.length} (raio ${radius.round()} m)',
+      );
       setState(() => _obstacles = obstacles);
+      _loadedCenter = center;
+      _loadedRadius = radius;
     } catch (error) {
-      // Por enquanto só registramos o erro no console. Depois mostraremos
-      // uma mensagem na tela.
+      // Por enquanto só registramos no console. Depois: mensagem na tela.
       debugPrint('Erro ao carregar obstáculos: $error');
     }
   }
@@ -288,15 +340,20 @@ class _MapHomePageState extends State<MapHomePage> {
   /// Abre o formulário e ESPERA a resposta: se a pessoa registrou um
   /// obstáculo, o formulário se fecha devolvendo ele (`pop(obstacle)`).
   Future<void> _openReportForm() async {
+    // Atenção: aqui NÃO se pode escrever `pushNamed<Obstacle>`. Rotas da
+    // tabela `routes` do MaterialApp são criadas sem tipo, e pedir um tipo
+    // causa um erro de conversão. Então recebemos um `Object?` e conferimos
+    // o tipo com `is`.
     final result = await Navigator.of(context).pushNamed(AppRoutes.report);
     if (result is! Obstacle || !mounted) return;
     final created = result; // aqui o Dart já sabe que é um Obstacle
 
-    setState(() {
-      _obstacles = [..._obstacles, created]; // pino novo na lista
-      _categoryFilter = null; // garante que o pino novo apareça
-    });
+    setState(() => _categoryFilter = null); // garante que o pino novo apareça
     _mapController.move(created.position, AppConstants.defaultZoom);
+
+    // Pede a lista de novo: o "servidor" já tem o obstáculo novo.
+    await _refreshObstacles(force: true);
+    if (!mounted) return;
     _showMessage('Obstáculo registrado. Obrigado por ajudar!');
   }
 
@@ -308,7 +365,8 @@ class _MapHomePageState extends State<MapHomePage> {
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       // Ícones claros (hora, bateria) sobre a barra de status azul.
-      value: SystemUiOverlayStyle.light,
+      value: SystemUiOverlayStyle.light
+          .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
         key: _scaffoldKey,
         // Aparece atrás da barra de status, como no Figma.
@@ -321,7 +379,10 @@ class _MapHomePageState extends State<MapHomePage> {
         // mapa. O botão de menu abre.
         drawerEnableOpenDragGesture: false,
         body: SafeArea(
-          bottom: false, // o mapa vai até o fim da tela
+          // O mapa vai até as bordas da tela, inclusive atrás da barra de
+          // status: os cantos arredondados da faixa azul mostram o mapa.
+          top: false,
+          bottom: false,
           // Stack = camadas empilhadas: mapa embaixo, botões por cima.
           child: Stack(
             children: [
@@ -349,7 +410,7 @@ class _MapHomePageState extends State<MapHomePage> {
 
               // Barra do topo + lista de categorias (por cima de tudo).
               Positioned(
-                top: 12,
+                top: StatusBarCap.heightOf(context) + 12,
                 left: 16,
                 right: 16,
                 child: Column(
@@ -401,7 +462,12 @@ class _MapHomePageState extends State<MapHomePage> {
         ),
         // Só aqui o controller já está ligado ao mapa e pode ser usado.
         // (chamar _mapController.move no initState daria erro)
-        onMapReady: () => _locateUser(silent: true),
+        onMapReady: () {
+          _refreshObstacles(force: true); // primeira busca (área inicial)
+          _locateUser(silent: true);
+        },
+        // Toda vez que o mapa mexe, vemos se precisa buscar mais.
+        onPositionChanged: _onCameraChanged,
         // Tocar no mapa (fora de um pino) fecha o painel e a lista.
         onTap: (tapPosition, point) => _dismissOverlays(),
       ),
@@ -446,9 +512,31 @@ class _MapHomePageState extends State<MapHomePage> {
         ),
 
         // Créditos obrigatórios (OpenStreetMap e CARTO), sempre visíveis.
-        SimpleAttributionWidget(
-          source: Text(MapTiles.attribution),
-          alignment: Alignment.bottomLeft,
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width * 0.8,
+          ),
+          child: RichAttributionWidget(
+              alignment: AttributionAlignment.bottomLeft,
+              showFlutterMapAttribution: false,
+              attributions: [
+                TextSourceAttribution(
+                  'OpenStreetMap contributors',
+                  onTap: () => launchUrl(
+                    Uri.parse('https://openstreetmap.org'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+                TextSourceAttribution(
+                  'CARTO',
+                  onTap: () => launchUrl(
+                    Uri.parse('https://carto.com/attributions'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+              ],
+            ),
+
         ),
       ],
     );

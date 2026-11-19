@@ -1,4 +1,5 @@
 import '../../../core/network/api_exception.dart';
+import '../../map/data/mock_obstacle_repository.dart';
 import '../../map/data/models/obstacle.dart';
 import 'models/new_report.dart';
 import 'report_repository.dart';
@@ -22,7 +23,7 @@ class MockReportRepository implements ReportRepository {
       );
     }
 
-    return Obstacle(
+    final obstacle = Obstacle(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       category: report.category,
       latitude: report.latitude,
@@ -30,5 +31,10 @@ class MockReportRepository implements ReportRepository {
       createdAt: DateTime.now(),
       // Sem URL: a foto só existe no aparelho. Na API real virá uma URL.
     );
+
+    // Grava no "banco" de faz de conta: o mapa vai encontrá-lo na próxima
+    // busca, como encontraria um obstáculo vindo do servidor.
+    MockObstacleStore.items.add(obstacle);
+    return obstacle;
   }
 }
