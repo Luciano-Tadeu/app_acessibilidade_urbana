@@ -5,27 +5,24 @@ import 'package:android_id/android_id.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../core/utils/hash_util.dart';
-
 /// Identidade anônima do dispositivo.
 ///
 /// Lê o ID nativo do aparelho (ANDROID_ID no Android, identifierForVendor no
-/// iOS), aplica SHA-256 e entrega o resultado. O ID original nunca sai do
-/// aparelho: só o hash vai para a API (header `X-Device-Hash`).
+/// iOS) e o entrega como está. O app NÃO aplica hash: quem transforma o ID em
+/// SHA-256 antes de gravar é o backend. Por isso este ID só deve trafegar por
+/// HTTPS e nunca ser mostrado nem registrado em logs.
 class DeviceAuthRepository {
-  static const String _salt = 'urbinclusiva:';
   static const String _fallbackIdKey = 'fallback_device_id';
 
   Future<String>? _inFlight;
 
-  /// Hash do dispositivo. Calculado uma vez e reaproveitado; chamadas
+  /// O ID do aparelho. Calculado uma vez e reaproveitado; chamadas
   /// simultâneas compartilham o mesmo cálculo.
-  Future<String> getDeviceHash() => _inFlight ??= _resolve();
+  Future<String> getDeviceId() => _inFlight ??= _resolve();
 
   Future<String> _resolve() async {
     try {
-      final id = await _readNativeId() ?? await _fallbackId();
-      return HashUtil.sha256Hex(id, salt: _salt);
+      return await _readNativeId() ?? await _fallbackId();
     } catch (_) {
       _inFlight = null; // permite tentar de novo na próxima chamada
       rethrow;

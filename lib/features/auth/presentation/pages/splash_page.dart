@@ -24,9 +24,9 @@ class _SplashPageState extends State<SplashPage> {
     final auth = context.read<DeviceAuthRepository>();
     final minimumDelay = Future<void>.delayed(AppConstants.splashDuration);
 
-    // Já deixa o hash pronto para a primeira requisição do mapa.
+    // Já deixa o ID do aparelho pronto para a primeira requisição do mapa.
     try {
-      await auth.getDeviceHash();
+      await auth.getDeviceId();
     } catch (_) {
       // Sem problema: o interceptador tenta de novo na primeira requisição.
     }

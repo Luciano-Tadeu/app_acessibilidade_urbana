@@ -2,17 +2,17 @@ import 'package:dio/dio.dart';
 
 import '../constants/api_constants.dart';
 
-/// Função que devolve o hash do dispositivo.
+/// Função que devolve o ID do aparelho.
 ///
 /// O `core` não conhece o módulo `auth`: quem fornece essa função é o
 /// `main.dart` (injeção de dependência).
-typedef DeviceHashProvider = Future<String> Function();
+typedef DeviceIdProvider = Future<String> Function();
 
-/// Anexa o hash do dispositivo em toda requisição.
-class DeviceHashInterceptor extends Interceptor {
-  DeviceHashInterceptor(this._getHash);
+/// Anexa o ID do aparelho em toda requisição (header `X-Device-Id`).
+class DeviceIdInterceptor extends Interceptor {
+  DeviceIdInterceptor(this._getId);
 
-  final DeviceHashProvider _getHash;
+  final DeviceIdProvider _getId;
 
   @override
   Future<void> onRequest(
@@ -20,7 +20,7 @@ class DeviceHashInterceptor extends Interceptor {
     RequestInterceptorHandler handler,
   ) async {
     try {
-      options.headers[ApiConstants.deviceHashHeader] = await _getHash();
+      options.headers[ApiConstants.deviceIdHeader] = await _getId();
       handler.next(options);
     } catch (e) {
       handler.reject(

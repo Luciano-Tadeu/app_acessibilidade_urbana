@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 
@@ -12,9 +13,9 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
 import '../../../../core/constants/map_tiles.dart';
 import '../../../../core/constants/obstacle_category.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/widgets/status_bar_cap.dart';
-import '../../data/mock_obstacle_repository.dart';
 import '../../data/models/obstacle.dart';
 import '../../data/obstacle_repository.dart';
 import '../widgets/category_filter_list.dart';
@@ -47,9 +48,14 @@ class _MapHomePageState extends State<MapHomePage> {
   final MapController _mapController = MapController();
   final LocationService _locationService = LocationService();
 
-  // De onde vêm os obstáculos. Hoje: dados de teste. Depois: a API (basta
-  // trocar esta linha por outro ObstacleRepository).
-  final ObstacleRepository _obstacleRepository = MockObstacleRepository();
+  // De onde vêm os obstáculos. Quem escolhe (API ou dados de teste) é o
+  // main.dart, no Provider. `late final` = só é lido na primeira vez que
+  // usamos, quando o `context` já pode ser usado.
+  late final ObstacleRepository _obstacleRepository =
+      context.read<ObstacleRepository>();
+
+  // A última busca falhou? Serve para avisar só na primeira falha seguida.
+  bool _lastLoadFailed = false;
   List<Obstacle> _obstacles = const [];
 
   // Área que JÁ pedimos ao servidor (centro e raio em metros). Enquanto a
@@ -199,9 +205,17 @@ class _MapHomePageState extends State<MapHomePage> {
       setState(() => _obstacles = obstacles);
       _loadedCenter = center;
       _loadedRadius = radius;
+      _lastLoadFailed = false;
     } catch (error) {
-      // Por enquanto só registramos no console. Depois: mensagem na tela.
       debugPrint('Erro ao carregar obstáculos: $error');
+
+      // Avisa só na PRIMEIRA falha seguida, para não encher a tela de
+      // mensagens enquanto a pessoa arrasta o mapa sem conexão. Como a área
+      // não é marcada como carregada, a próxima mexida no mapa tenta de novo.
+      if (mounted && !_lastLoadFailed) {
+        _showMessage(ApiException.from(error).message);
+      }
+      _lastLoadFailed = true;
     }
   }
 
