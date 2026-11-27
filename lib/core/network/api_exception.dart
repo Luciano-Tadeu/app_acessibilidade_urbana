@@ -4,6 +4,8 @@ enum ApiErrorType {
   noConnection,
   timeout,
   rateLimited, // 429: limite de envios por dispositivo
+  unauthorized, // 401: aparelho não identificado
+  forbidden, // 403: ação não permitida (ex.: autor votando no próprio pino)
   validation, // 400 / 422
   notFound, // 404
   server, // 5xx
@@ -58,8 +60,22 @@ class ApiException implements Exception {
     if (status == 429) {
       return ApiException(
         ApiErrorType.rateLimited,
-        'Você atingiu o limite de envios deste dispositivo. '
+        'Você atingiu o limite de 3 envios por hora neste aparelho. '
         'Tente novamente mais tarde.',
+        statusCode: status,
+      );
+    }
+    if (status == 401) {
+      return ApiException(
+        ApiErrorType.unauthorized,
+        'Não foi possível identificar o aparelho. Tente novamente.',
+        statusCode: status,
+      );
+    }
+    if (status == 403) {
+      return ApiException(
+        ApiErrorType.forbidden,
+        'Esta ação não é permitida.',
         statusCode: status,
       );
     }

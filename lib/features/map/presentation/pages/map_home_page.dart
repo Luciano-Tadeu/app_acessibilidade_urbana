@@ -17,7 +17,9 @@ import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/widgets/status_bar_cap.dart';
 import '../../data/models/obstacle.dart';
+import '../../data/my_activity_store.dart';
 import '../../data/obstacle_repository.dart';
+import '../../data/validation_repository.dart';
 import '../widgets/category_filter_list.dart';
 import '../widgets/custom_drawer.dart';
 import '../widgets/filter_bar.dart';
@@ -56,6 +58,16 @@ class _MapHomePageState extends State<MapHomePage> {
 
   // A última busca falhou? Serve para avisar só na primeira falha seguida.
   bool _lastLoadFailed = false;
+
+  // Para onde vão os votos de "Ainda está aí?" (escolhido no main.dart).
+  late final ValidationRepository _validationRepository =
+      context.read<ValidationRepository>();
+
+  // true enquanto um voto está sendo enviado (o painel desliga os botões).
+  final ValueNotifier<bool> _isVoting = ValueNotifier<bool>(false);
+
+  // O que este aparelho já fez: pinos que registrou e pinos em que já votou.
+  final MyActivityStore _myActivity = MyActivityStore();
   List<Obstacle> _obstacles = const [];
 
   // Área que JÁ pedimos ao servidor (centro e raio em metros). Enquanto a
@@ -97,8 +109,15 @@ class _MapHomePageState extends State<MapHomePage> {
   bool _isLocating = false;
 
   @override
+  void initState() {
+    super.initState();
+    _myActivity.load();
+  }
+
+  @override
   void dispose() {
     _cameraTimer?.cancel();
+    _isVoting.dispose();
     _selected.dispose();
     _mapController.dispose();
     super.dispose();
@@ -266,6 +285,14 @@ class _MapHomePageState extends State<MapHomePage> {
 
     if (_sheetController != null) return; // já aberto: o conteúdo se atualiza
 
+    // O espaço que a barra de navegação do Android ocupa embaixo. Lido AQUI,
+    // com o context da tela, e passado ao painel para o conteúdo não ficar
+    // atrás dos botões do sistema.
+    final media = MediaQuery.of(context);
+    final bottomInset =
+        math.max(media.padding.bottom, media.viewPadding.bottom);
+    debugPrint('Espaço inferior do sistema: $bottomInset');
+
     // `showBottomSheet` = painel "persistente": não escurece o mapa, que
     // continua visível e tocável. O próprio Flutter cuida da animação de
     // subir/descer e de arrastar para baixo para fechar.
@@ -274,11 +301,19 @@ class _MapHomePageState extends State<MapHomePage> {
         valueListenable: _selected,
         builder: (context, obstacle, _) {
           if (obstacle == null) return const SizedBox.shrink();
-          return PinBottomSheet(
-            obstacle: obstacle,
-            onClose: _closeDetail,
-            onStillThere: _confirmStillThere,
-            onNotThere: _confirmGone,
+          // Um segundo "escutador": o painel também se redesenha quando o
+          // envio do voto começa ou termina.
+          return ValueListenableBuilder<bool>(
+            valueListenable: _isVoting,
+            builder: (context, isVoting, _) => PinBottomSheet(
+              obstacle: obstacle,
+              isVoting: isVoting,
+              voteAccess: _voteAccessFor(obstacle),
+              bottomInset: bottomInset,
+              onClose: _closeDetail,
+              onStillThere: () => _vote(stillExists: true),
+              onNotThere: () => _vote(stillExists: false),
+            ),
           );
         },
       ),
@@ -298,6 +333,13 @@ class _MapHomePageState extends State<MapHomePage> {
       _sheetController = null;
       _selected.value = null; // os botões flutuantes voltam
     });
+  }
+
+  /// Este aparelho pode responder "Ainda está aí?" sobre o pino?
+  VoteAccess _voteAccessFor(Obstacle obstacle) {
+    if (_myActivity.isMine(obstacle.id)) return VoteAccess.isAuthor;
+    if (_myActivity.hasVoted(obstacle.id)) return VoteAccess.alreadyVoted;
+    return VoteAccess.canVote;
   }
 
   /// Fecha o painel. O Flutter faz a animação de descer.
@@ -325,15 +367,61 @@ class _MapHomePageState extends State<MapHomePage> {
     );
   }
 
-  // PROVISÓRIO: ainda não enviamos o voto para a API. Só confirmamos na tela.
-  void _confirmStillThere() {
-    _closeDetail();
-    _showMessage('Obrigado! Registramos que o obstáculo continua lá.');
+  /// Envia o voto de "Ainda está aí?" para a API e reage à resposta.
+  Future<void> _vote({required bool stillExists}) async {
+    final obstacle = _selected.value;
+    if (obstacle == null || _isVoting.value) return; // evita toques repetidos
+
+    _isVoting.value = true; // painel: botões desligados + barra de progresso
+    try {
+      final result = await _validationRepository.vote(
+        obstacleId: obstacle.id,
+        stillExists: stillExists,
+      );
+      if (!mounted) return;
+
+      // Lembra que este aparelho já respondeu: a seção de voto some deste pino.
+      await _myActivity.markVoted(obstacle.id);
+      if (!mounted) return;
+
+      // Este voto fez o pino sair do mapa (2 aparelhos disseram "não está").
+      if (!result.obstacleActive) _removeObstacle(obstacle.id);
+
+      _closeDetail();
+      _showMessage(
+        !result.obstacleActive
+            ? 'Obrigado! Com a sua resposta, o obstáculo saiu do mapa.'
+            : stillExists
+                ? 'Obrigado! Registramos que o obstáculo continua lá.'
+                : 'Obrigado! Registramos que o obstáculo não está mais lá.',
+      );
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      // 403: o servidor diz que este aparelho é o autor. Lembramos disso, e o
+      // painel passa a mostrar "Você registrou este obstáculo".
+      if (error.type == ApiErrorType.forbidden) {
+        await _myActivity.markMine(obstacle.id);
+        if (!mounted) return;
+      }
+      // 404: já foi removido por outras pessoas. Tira do mapa aqui também.
+      if (error.type == ApiErrorType.notFound) {
+        _removeObstacle(obstacle.id);
+        _closeDetail();
+      }
+      _showMessage(error.message);
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage('Não foi possível enviar a sua resposta. Tente novamente.');
+    } finally {
+      if (mounted) _isVoting.value = false;
+    }
   }
 
-  void _confirmGone() {
-    _closeDetail();
-    _showMessage('Obrigado! Registramos que o obstáculo não está mais lá.');
+  /// Tira um pino da lista (e, com o `setState`, do mapa).
+  void _removeObstacle(String id) {
+    setState(() {
+      _obstacles = _obstacles.where((o) => o.id != id).toList();
+    });
   }
 
   void _showMessage(String message) {
@@ -361,6 +449,10 @@ class _MapHomePageState extends State<MapHomePage> {
     final result = await Navigator.of(context).pushNamed(AppRoutes.report);
     if (result is! Obstacle || !mounted) return;
     final created = result; // aqui o Dart já sabe que é um Obstacle
+
+    // Este aparelho é o autor do pino: não vai responder sobre ele.
+    await _myActivity.markMine(created.id);
+    if (!mounted) return;
 
     setState(() => _categoryFilter = null); // garante que o pino novo apareça
     _mapController.move(created.position, AppConstants.defaultZoom);

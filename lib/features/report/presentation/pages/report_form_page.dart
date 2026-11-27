@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
 
 import '../../../../core/constants/obstacle_category.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/widgets/status_bar_scaffold.dart';
-import '../../data/mock_report_repository.dart';
 import '../../data/models/new_report.dart';
 import '../../data/report_repository.dart';
 import '../widgets/category_dropdown.dart';
@@ -27,8 +27,10 @@ class ReportFormPage extends StatefulWidget {
 class _ReportFormPageState extends State<ReportFormPage> {
   final LocationService _locationService = LocationService();
 
-  // Hoje: envio de faz de conta. Depois: a API (basta trocar esta linha).
-  final ReportRepository _repository = MockReportRepository();
+  // Quem envia (API ou faz de conta) é escolhido no main.dart, no Provider.
+  // `late final` = só é lido na primeira vez que usamos, quando o `context`
+  // já pode ser usado.
+  late final ReportRepository _repository = context.read<ReportRepository>();
 
   // Localização
   LatLng? _location;

@@ -16,6 +16,11 @@ import 'features/settings/presentation/pages/settings_page.dart';
 import 'core/widgets/status_bar_cap.dart';
 import 'features/map/data/api_obstacle_repository.dart';
 import 'features/map/data/obstacle_repository.dart';
+import 'features/report/data/api_report_repository.dart';
+import 'features/report/data/report_repository.dart';
+import 'features/map/data/api_validation_repository.dart';
+import 'features/map/data/validation_repository.dart';
+
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -57,8 +62,16 @@ class UrbInclusivaApp extends StatelessWidget {
           dispose: (_, client) => client.dispose(),
         ),
 
+        Provider<ValidationRepository>(
+          create: (context) => ApiValidationRepository(context.read<ApiClient>()),
+        ),
+
         Provider<ObstacleRepository>(
           create: (context) => ApiObstacleRepository(context.read<ApiClient>()),
+        ),
+
+        Provider<ReportRepository>(
+          create: (context) => ApiReportRepository(context.read<ApiClient>()),
         ),
 
         // Estado global do tamanho do texto (reativo).

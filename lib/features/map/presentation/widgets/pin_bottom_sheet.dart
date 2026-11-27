@@ -5,6 +5,18 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../data/models/obstacle.dart';
 
+/// Quem pode responder "Ainda está aí?" sobre um pino.
+enum VoteAccess {
+  /// Pode responder: a seção de voto aparece.
+  canVote,
+
+  /// Registrou este pino: não responde sobre o próprio obstáculo.
+  isAuthor,
+
+  /// Já respondeu: a seção de voto some.
+  alreadyVoted,
+}
+
 /// Conteúdo do painel de detalhes de um obstáculo (PIN CARD do Figma).
 ///
 /// Este widget desenha só o CONTEÚDO. A "casca" (fundo branco, cantos
@@ -20,12 +32,26 @@ class PinBottomSheet extends StatelessWidget {
     required this.onClose,
     required this.onStillThere,
     required this.onNotThere,
+    this.isVoting = false,
+    this.voteAccess = VoteAccess.canVote,
+    this.bottomInset = 0,
   });
 
   final Obstacle obstacle;
   final VoidCallback onClose;
   final VoidCallback onStillThere; // "Ainda está"
   final VoidCallback onNotThere; // "Não está mais"
+
+  /// `true` enquanto o voto está sendo enviado: desliga os botões e mostra
+  /// uma barra de progresso.
+  final bool isVoting;
+
+  /// Define se a seção de voto aparece (veja [VoteAccess]).
+  final VoteAccess voteAccess;
+
+  /// Espaço que a barra de navegação do Android ocupa embaixo. É somado ao
+  /// fim do conteúdo para os botões não ficarem atrás dos botões do sistema.
+  final double bottomInset;
 
   @override
   Widget build(BuildContext context) {
@@ -38,36 +64,36 @@ class PinBottomSheet extends StatelessWidget {
     final isLargeText = MediaQuery.textScalerOf(context).scale(1.0) > 1.3;
 
     // O SingleChildScrollView faz o conteúdo rolar se a fonte for enorme.
-    return SafeArea(
-      top: false, // só protege a parte de baixo (barra de gestos)
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _ObstaclePhoto(obstacle: obstacle, onClose: onClose),
-            const SizedBox(height: 16),
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _ObstaclePhoto(obstacle: obstacle, onClose: onClose),
+          const SizedBox(height: 16),
 
-            Text(
-              'CATEGORIA',
-              style: textTheme.labelMedium?.copyWith(
-                color: muted,
-                letterSpacing: 1,
-              ),
+          Text(
+            'CATEGORIA',
+            style: textTheme.labelMedium?.copyWith(
+              color: muted,
+              letterSpacing: 1,
             ),
-            const SizedBox(height: 2),
-            Text(
-              obstacle.category.label,
-              style: textTheme.headlineSmall?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w800,
-              ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            obstacle.category.label,
+            style: textTheme.headlineSmall?.copyWith(
+              color: scheme.primary,
+              fontWeight: FontWeight.w800,
             ),
-            const SizedBox(height: 16),
+          ),
+          const SizedBox(height: 16),
 
-            _InfoCard(obstacle: obstacle, stackCoords: isLargeText),
-            const SizedBox(height: 16),
+          _InfoCard(obstacle: obstacle, stackCoords: isLargeText),
+          const SizedBox(height: 16),
 
+          // Seção de voto: só para quem pode responder.
+          if (voteAccess == VoteAccess.canVote) ...[
             // O SizedBox dá ao texto a largura TODA. Sem ele, o texto teria só
             // a largura das próprias letras (a coluna alinha tudo à esquerda)
             // e o `textAlign: center` não teria onde centralizar.
@@ -80,13 +106,30 @@ class PinBottomSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            if (isVoting) ...[
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+            ],
             _VoteButtons(
               stacked: isLargeText,
+              isVoting: isVoting,
               onStillThere: onStillThere,
               onNotThere: onNotThere,
             ),
-          ],
-        ),
+          ] else
+            // Sem voto: uma frase curta explica por quê. Para tirá-la, apague
+            // este SizedBox (deixando só o `else` sem nada).
+            SizedBox(
+              width: double.infinity,
+              child: Text(
+                voteAccess == VoteAccess.isAuthor
+                    ? 'Você registrou este obstáculo.'
+                    : 'Você já respondeu sobre este obstáculo.',
+                textAlign: TextAlign.center,
+                style: textTheme.bodyMedium?.copyWith(color: muted),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -349,11 +392,13 @@ class _LabeledValue extends StatelessWidget {
 class _VoteButtons extends StatelessWidget {
   const _VoteButtons({
     required this.stacked,
+    required this.isVoting,
     required this.onStillThere,
     required this.onNotThere,
   });
 
   final bool stacked;
+  final bool isVoting;
   final VoidCallback onStillThere;
   final VoidCallback onNotThere;
 
@@ -362,12 +407,12 @@ class _VoteButtons extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
 
     final notThere = OutlinedButton.icon(
-      onPressed: onNotThere,
+      onPressed: isVoting ? null : onNotThere,
       icon: const Icon(Icons.close),
       label: const Text('Não está mais', textAlign: TextAlign.center),
     );
     final stillThere = ElevatedButton.icon(
-      onPressed: onStillThere,
+      onPressed: isVoting ? null : onStillThere,
       icon: Icon(Icons.check, color: scheme.secondary),
       label: const Text('Ainda está', textAlign: TextAlign.center),
     );
