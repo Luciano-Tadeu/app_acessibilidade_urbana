@@ -5,6 +5,8 @@ import 'package:android_id/android_id.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/utils/hash_util.dart';
+
 /// Identidade anônima do dispositivo.
 ///
 /// Lê o ID nativo do aparelho (ANDROID_ID no Android, identifierForVendor no
@@ -19,6 +21,14 @@ class DeviceAuthRepository {
   /// O ID do aparelho. Calculado uma vez e reaproveitado; chamadas
   /// simultâneas compartilham o mesmo cálculo.
   Future<String> getDeviceId() => _inFlight ??= _resolve();
+
+  /// SHA-256 (hexadecimal) do ID do aparelho: o MESMO cálculo que o servidor
+  /// faz antes de gravar. Serve só para COMPARAR (reconhecer os pinos criados
+  /// por este aparelho); nunca é enviado a lugar nenhum.
+  ///
+  /// O backend faz `strip()` no ID antes do hash; o `trim()` daqui é o mesmo.
+  Future<String> getDeviceHash() async =>
+      HashUtil.sha256Hex((await getDeviceId()).trim());
 
   Future<String> _resolve() async {
     try {

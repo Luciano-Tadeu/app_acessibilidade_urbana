@@ -50,4 +50,39 @@ class ApiValidationRepository implements ValidationRepository {
       throw ApiException.from(error);
     }
   }
+
+  @override
+  Future<Set<String>> fetchVotedIds() async {
+    try {
+      // O aparelho é identificado pelo header X-Device-Id (interceptador).
+      final response = await _client.dio.get<dynamic>(
+        ApiConstants.votedObstacles,
+      );
+      return _extractIds(response.data);
+    } catch (error) {
+      throw ApiException.from(error);
+    }
+  }
+
+  /// Tira os IDs da resposta. Aceita uma lista de textos (["id1", "id2"]),
+  /// uma lista de objetos ([{"ocorrencia_id": "..."}]) ou uma dessas listas
+  /// dentro de um campo ({"ids": [...]}). Assim, pequenas diferenças no
+  /// formato da resposta não quebram o app.
+  static Set<String> _extractIds(dynamic data) {
+    final items = data is Map
+        ? (data['ids'] ?? data['ocorrencias'] ?? data['validacoes'])
+        : data;
+    if (items is! List) return <String>{};
+
+    final ids = <String>{};
+    for (final item in items) {
+      if (item is Map) {
+        final id = item['ocorrencia_id'] ?? item['id'];
+        if (id != null) ids.add(id.toString());
+      } else if (item != null) {
+        ids.add(item.toString());
+      }
+    }
+    return ids;
+  }
 }

@@ -11,6 +11,8 @@ class Obstacle {
     required this.longitude,
     required this.createdAt,
     this.photoUrl,
+    this.deviceHash,
+    this.mine,
   });
 
   final String id;
@@ -22,13 +24,20 @@ class Obstacle {
   /// Pode ser nulo nos dados de teste. Na API real sempre haverá foto.
   final String? photoUrl;
 
+  /// Hash (SHA-256) do aparelho que CRIOU o pino. Vem da API (`device_hash`).
+  /// A tela o compara com o hash deste aparelho para saber se o pino é dele.
+  final String? deviceHash;
+
+  /// Se a API disser diretamente que o pino é deste aparelho (`mine`), vale
+  /// o que ela disser. Hoje a API não manda esse campo: fica nulo.
+  final bool? mine;
+
   /// Latitude + longitude juntas, no formato que o mapa entende.
   LatLng get position => LatLng(latitude, longitude);
 
   /// Converte o JSON da API em [Obstacle].
   ///
-  /// ATENÇÃO: os nomes dos campos abaixo são um palpite. Alinhe com o
-  /// backend (FastAPI) quando o endpoint existir.
+  /// Os nomes dos campos são os do README do backend (FastAPI).
   factory Obstacle.fromJson(Map<String, dynamic> json) {
     return Obstacle(
       id: json['id'].toString(),
@@ -38,6 +47,8 @@ class Obstacle {
       longitude: (json['longitude'] as num).toDouble(),
       photoUrl: json['photo_url'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
+      deviceHash: json['device_hash'] as String?,
+      mine: json['mine'] as bool?,
     );
   }
 }

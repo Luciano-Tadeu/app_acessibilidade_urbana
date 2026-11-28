@@ -13,4 +13,8 @@ abstract class ValidationRepository {
     required String obstacleId,
     required bool stillExists,
   });
+
+  /// Os IDs de TODOS os obstáculos em que este aparelho já votou
+  /// (GET /ocorrencias/validacoes).
+  Future<Set<String>> fetchVotedIds();
 }

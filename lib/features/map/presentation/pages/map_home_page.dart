@@ -8,7 +8,6 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
 import '../../../../core/constants/map_tiles.dart';
@@ -16,8 +15,9 @@ import '../../../../core/constants/obstacle_category.dart';
 import '../../../../core/network/api_exception.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/widgets/status_bar_cap.dart';
+import '../../../auth/data/device_auth_repository.dart';
+import '../../data/map_realtime_service.dart';
 import '../../data/models/obstacle.dart';
-import '../../data/my_activity_store.dart';
 import '../../data/obstacle_repository.dart';
 import '../../data/validation_repository.dart';
 import '../widgets/category_filter_list.dart';
@@ -46,6 +46,19 @@ class _MapHomePageState extends State<MapHomePage> {
   // bloqueados. Não precisa ser igual ao applicationId.
   static const String _userAgentId = 'br.com.urbinclusiva.app';
 
+  // Impede que o flutter_map desenhe várias cópias do mundo lado a lado
+  // quando o zoom é afastado demais.
+  static final LatLngBounds _worldBounds = LatLngBounds(
+    const LatLng(
+      AppConstants.worldMinLatitude,
+      AppConstants.worldMinLongitude,
+    ),
+    const LatLng(
+      AppConstants.worldMaxLatitude,
+      AppConstants.worldMaxLongitude,
+    ),
+  );
+
   // Controla o mapa por código (mover a câmera, dar zoom).
   final MapController _mapController = MapController();
   final LocationService _locationService = LocationService();
@@ -66,14 +79,33 @@ class _MapHomePageState extends State<MapHomePage> {
   // true enquanto um voto está sendo enviado (o painel desliga os botões).
   final ValueNotifier<bool> _isVoting = ValueNotifier<bool>(false);
 
-  // O que este aparelho já fez: pinos que registrou e pinos em que já votou.
-  final MyActivityStore _myActivity = MyActivityStore();
-  List<Obstacle> _obstacles = const [];
+  // Hash do ID deste aparelho (SHA-256, igual ao `device_hash` que o servidor
+  // grava). Serve para reconhecer os pinos criados por este aparelho.
+  String? _myDeviceHash;
 
-  // Área que JÁ pedimos ao servidor (centro e raio em metros). Enquanto a
-  // parte visível do mapa estiver dentro dela, não pedimos de novo.
-  LatLng? _loadedCenter;
-  double _loadedRadius = 0;
+  // IDs dos pinos em que este aparelho já votou. A lista oficial vem do
+  // servidor (GET /ocorrencias/validacoes).
+  Set<String> _votedIds = <String>{};
+  bool _votesLoaded = false;
+
+  // Pinos em que o servidor recusou o voto (403 = o aparelho é o autor).
+  // Garantia extra, caso o hash deste aparelho não bata com o do servidor.
+  final Set<String> _forbiddenIds = <String>{};
+
+  // Tudo que já veio da API/WebSocket, por id.
+  final Map<String, Obstacle> _obstacleCache = {};
+
+  // Só o que está perto do centro atual e será desenhado.
+  List<Obstacle> _visibleObstacles = const [];
+
+  final MapRealtimeService _realtime = MapRealtimeService();
+  StreamSubscription<MapRealtimeEvent>? _realtimeSubscription;
+
+  // Última busca: serve para evitar pedir a mesma área sem parar.
+  LatLng? _lastFetchCenter;
+  double _lastFetchRadius = 0;
+  double _lastFetchZoom = 0;
+  bool _lastFetchTruncated = false;
 
   // Numera os pedidos: se uma resposta velha chegar depois de uma nova,
   // ela é ignorada.
@@ -98,25 +130,21 @@ class _MapHomePageState extends State<MapHomePage> {
   // A lista de categorias está aberta?
   bool _filterOpen = false;
 
-  /// Os obstáculos que aparecem de verdade no mapa (com o filtro aplicado).
-  List<Obstacle> get _visibleObstacles {
-    final filter = _categoryFilter;
-    if (filter == null) return _obstacles;
-    return _obstacles.where((o) => o.category == filter).toList();
-  }
-
   LatLng? _userLocation; // null = ainda não sabemos onde a pessoa está
   bool _isLocating = false;
 
   @override
   void initState() {
     super.initState();
-    _myActivity.load();
+    _realtimeSubscription = _realtime.events.listen(_onRealtimeEvent);
+    _loadMyActivity(); // ao abrir o app
   }
 
   @override
   void dispose() {
     _cameraTimer?.cancel();
+    unawaited(_realtimeSubscription?.cancel());
+    unawaited(_realtime.dispose());
     _isVoting.dispose();
     _selected.dispose();
     _mapController.dispose();
@@ -174,7 +202,10 @@ class _MapHomePageState extends State<MapHomePage> {
   /// espera, pediríamos ao servidor dezenas de vezes por segundo.
   void _onCameraChanged(MapCamera camera, bool hasGesture) {
     _cameraTimer?.cancel();
-    _cameraTimer = Timer(AppConstants.cameraSettleDelay, _refreshObstacles);
+    _cameraTimer = Timer(AppConstants.cameraSettleDelay, () {
+      _refreshObstacles();
+      _syncRealtimeArea();
+    });
   }
 
   /// Busca os obstáculos da área que a pessoa está vendo.
@@ -182,31 +213,19 @@ class _MapHomePageState extends State<MapHomePage> {
   /// [force] = true ignora a regra "já tenho essa área" (usado ao abrir o app
   /// e depois de registrar um obstáculo novo).
   Future<void> _refreshObstacles({bool force = false}) async {
-    const distance = Distance();
+    if (!mounted) return;
+
     final camera = _mapController.camera;
     final center = camera.center;
+    final viewRadius = _currentViewRadius();
 
-    // "Raio de visão": do centro da tela até o canto de cima à direita.
-    final viewRadius = distance.as(
-      LengthUnit.Meter,
-      center,
-      camera.visibleBounds.northEast,
-    );
+    _recomputeVisible(center: center, viewRadius: viewRadius);
 
-    // A parte visível ainda cabe inteira dentro do que já foi carregado?
-    final loadedCenter = _loadedCenter;
-    if (!force && loadedCenter != null) {
-      final drift = distance.as(LengthUnit.Meter, loadedCenter, center);
-      if (drift + viewRadius <= _loadedRadius) return; // nada a fazer
+    if (!_shouldFetch(center: center, viewRadius: viewRadius, force: force)) {
+      return;
     }
 
-    // Pede um pouco além do visível (para o próximo arrastar já ter dados),
-    // mas nunca mais que o limite.
-    final radius = math.min(
-      viewRadius * AppConstants.loadBufferFactor,
-      AppConstants.maxLoadRadiusMeters.toDouble(),
-    );
-
+    final radius = viewRadius * AppConstants.loadBufferFactor;
     final requestId = ++_requestId;
     try {
       final obstacles = await _obstacleRepository.fetchNearby(
@@ -221,21 +240,133 @@ class _MapHomePageState extends State<MapHomePage> {
       debugPrint(
         'Obstáculos carregados: ${obstacles.length} (raio ${radius.round()} m)',
       );
-      setState(() => _obstacles = obstacles);
-      _loadedCenter = center;
-      _loadedRadius = radius;
+
+      for (final obstacle in obstacles) {
+        _obstacleCache[obstacle.id] = obstacle;
+      }
+
+      _lastFetchCenter = center;
+      _lastFetchRadius = radius;
+      _lastFetchZoom = camera.zoom;
+      _lastFetchTruncated = obstacles.length >= AppConstants.maxPinsOnMap;
+
+      _pruneCache(center: center, viewRadius: viewRadius);
+      _recomputeVisible(center: center, viewRadius: viewRadius);
       _lastLoadFailed = false;
+
+      // Se a lista de votos ainda não chegou (ex.: sem internet na abertura),
+      // tenta de novo agora que a conexão funcionou.
+      if (!_votesLoaded) _loadVotedIds();
     } catch (error) {
       debugPrint('Erro ao carregar obstáculos: $error');
 
       // Avisa só na PRIMEIRA falha seguida, para não encher a tela de
-      // mensagens enquanto a pessoa arrasta o mapa sem conexão. Como a área
-      // não é marcada como carregada, a próxima mexida no mapa tenta de novo.
+      // mensagens enquanto a pessoa arrasta o mapa sem conexão.
       if (mounted && !_lastLoadFailed) {
         _showMessage(ApiException.from(error).message);
       }
       _lastLoadFailed = true;
     }
+  }
+
+  bool _shouldFetch({
+    required LatLng center,
+    required double viewRadius,
+    required bool force,
+  }) {
+    if (force || _lastFetchCenter == null) return true;
+
+    if ((_mapController.camera.zoom - _lastFetchZoom).abs() >= 0.5) {
+      return true;
+    }
+
+    final radius = viewRadius * AppConstants.loadBufferFactor;
+    if (_lastFetchRadius > 0 &&
+        (radius - _lastFetchRadius).abs() > _lastFetchRadius * 0.2) {
+      return true;
+    }
+
+    const distance = Distance();
+    final drift = distance.as(LengthUnit.Meter, _lastFetchCenter!, center);
+    final moveFactor = _lastFetchTruncated
+        ? AppConstants.refetchMoveFactor / 2
+        : AppConstants.refetchMoveFactor;
+    final moveThreshold = math.min(
+      viewRadius * moveFactor,
+      AppConstants.maxRefetchMoveMeters,
+    );
+    return drift > moveThreshold;
+  }
+
+  void _recomputeVisible({
+    required LatLng center,
+    required double viewRadius,
+  }) {
+    if (!mounted) return;
+
+    const distance = Distance();
+    final renderRadius = viewRadius * AppConstants.renderBufferFactor;
+    final filter = _categoryFilter;
+    final entries = <MapEntry<Obstacle, double>>[];
+
+    for (final obstacle in _obstacleCache.values) {
+      if (filter != null && obstacle.category != filter) continue;
+
+      final meters = distance.as(LengthUnit.Meter, center, obstacle.position);
+      if (meters <= renderRadius) {
+        entries.add(MapEntry(obstacle, meters));
+      }
+    }
+
+    entries.sort((a, b) => a.value.compareTo(b.value));
+    final visible = entries
+        .take(AppConstants.maxPinsOnMap)
+        .map((entry) => entry.key)
+        .toList();
+
+    setState(() => _visibleObstacles = visible);
+  }
+
+  void _updateVisibleObstacles() {
+    if (!mounted) return;
+
+    final camera = _mapController.camera;
+    _recomputeVisible(center: camera.center, viewRadius: _currentViewRadius());
+  }
+
+  void _pruneCache({
+    required LatLng center,
+    required double viewRadius,
+  }) {
+    const distance = Distance();
+    final maxDistance = math.max(
+      viewRadius * AppConstants.cacheBufferFactor,
+      AppConstants.minCacheRadiusMeters,
+    );
+
+    _obstacleCache.removeWhere(
+      (_, obstacle) =>
+          distance.as(LengthUnit.Meter, center, obstacle.position) >
+          maxDistance,
+    );
+
+    if (_obstacleCache.length <= AppConstants.maxCachedPins) return;
+
+    final byDistance = _obstacleCache.entries
+        .map(
+          (entry) => MapEntry(
+            entry.key,
+            distance.as(LengthUnit.Meter, center, entry.value.position),
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
+
+    final keep = byDistance
+        .take(AppConstants.maxCachedPins)
+        .map((entry) => entry.key)
+        .toSet();
+    _obstacleCache.removeWhere((id, _) => !keep.contains(id));
   }
 
   /// Abre ou fecha a lista de categorias. Ela e o painel de detalhes não
@@ -251,6 +382,8 @@ class _MapHomePageState extends State<MapHomePage> {
       _categoryFilter = category;
       _filterOpen = false;
     });
+
+    _updateVisibleObstacles();
 
     // Se o pino aberto foi escondido pelo filtro, fecha o painel dele.
     final selected = _selected.value;
@@ -335,10 +468,57 @@ class _MapHomePageState extends State<MapHomePage> {
     });
   }
 
+  /// Ao abrir o app: descobre o hash deste aparelho e pergunta ao servidor em
+  /// quais pinos ele já votou.
+  Future<void> _loadMyActivity() async {
+    try {
+      _myDeviceHash =
+          await context.read<DeviceAuthRepository>().getDeviceHash();
+      // Só roda em modo debug (em release, o assert é ignorado). Serve para
+      // conferir se o hash bate com o `device_hash` que o servidor grava.
+      assert(() {
+        debugPrint('Hash deste aparelho: $_myDeviceHash');
+        return true;
+      }());
+    } catch (_) {
+      // Sem o hash, só não reconhecemos os pinos próprios pelo hash.
+    }
+    await _loadVotedIds();
+  }
+
+  /// GET /ocorrencias/validacoes: troca a lista de IDs votados pela do
+  /// servidor. Se falhar, mantém a lista que já temos.
+  Future<void> _loadVotedIds() async {
+    try {
+      final ids = await _validationRepository.fetchVotedIds();
+      if (!mounted) return;
+      _votedIds = ids;
+      _votesLoaded = true;
+    } catch (error) {
+      debugPrint('Erro ao carregar os votos: $error');
+    }
+  }
+
+  /// O pino foi criado por este aparelho?
+  bool _isMine(Obstacle obstacle) {
+    // Se o servidor disser diretamente (`mine`), vale o que ele disser.
+    final serverSays = obstacle.mine;
+    if (serverSays != null) return serverSays;
+
+    if (_forbiddenIds.contains(obstacle.id)) return true;
+
+    // Compara o `device_hash` do criador com o hash deste aparelho.
+    final mine = _myDeviceHash;
+    final creator = obstacle.deviceHash;
+    return mine != null &&
+        creator != null &&
+        mine.toLowerCase() == creator.toLowerCase();
+  }
+
   /// Este aparelho pode responder "Ainda está aí?" sobre o pino?
   VoteAccess _voteAccessFor(Obstacle obstacle) {
-    if (_myActivity.isMine(obstacle.id)) return VoteAccess.isAuthor;
-    if (_myActivity.hasVoted(obstacle.id)) return VoteAccess.alreadyVoted;
+    if (_isMine(obstacle)) return VoteAccess.isAuthor;
+    if (_votedIds.contains(obstacle.id)) return VoteAccess.alreadyVoted;
     return VoteAccess.canVote;
   }
 
@@ -380,8 +560,11 @@ class _MapHomePageState extends State<MapHomePage> {
       );
       if (!mounted) return;
 
-      // Lembra que este aparelho já respondeu: a seção de voto some deste pino.
-      await _myActivity.markVoted(obstacle.id);
+      // Marca o voto na hora (a seção de voto some já) e depois pede ao
+      // servidor a lista oficial de votos (outro GET /ocorrencias/validacoes).
+      // Se esse GET falhar, a marcação feita aqui continua valendo.
+      _votedIds = {..._votedIds, obstacle.id};
+      await _loadVotedIds();
       if (!mounted) return;
 
       // Este voto fez o pino sair do mapa (2 aparelhos disseram "não está").
@@ -400,8 +583,7 @@ class _MapHomePageState extends State<MapHomePage> {
       // 403: o servidor diz que este aparelho é o autor. Lembramos disso, e o
       // painel passa a mostrar "Você registrou este obstáculo".
       if (error.type == ApiErrorType.forbidden) {
-        await _myActivity.markMine(obstacle.id);
-        if (!mounted) return;
+        _forbiddenIds.add(obstacle.id);
       }
       // 404: já foi removido por outras pessoas. Tira do mapa aqui também.
       if (error.type == ApiErrorType.notFound) {
@@ -417,11 +599,53 @@ class _MapHomePageState extends State<MapHomePage> {
     }
   }
 
-  /// Tira um pino da lista (e, com o `setState`, do mapa).
+  /// Tira um pino do cache e da lista renderizada.
   void _removeObstacle(String id) {
-    setState(() {
-      _obstacles = _obstacles.where((o) => o.id != id).toList();
-    });
+    _obstacleCache.remove(id);
+    _updateVisibleObstacles();
+  }
+
+  void _onRealtimeEvent(MapRealtimeEvent event) {
+    if (!mounted) return;
+
+    switch (event) {
+      case MapRealtimeObstacleCreated(:final obstacle):
+        _upsertObstacle(obstacle);
+      case MapRealtimeObstacleRemoved(:final id):
+        _handleRealtimeRemoval(id);
+      case MapRealtimeReconnected():
+        _refreshObstacles(force: true);
+    }
+  }
+
+  void _upsertObstacle(Obstacle obstacle) {
+    if (!mounted) return;
+    _obstacleCache[obstacle.id] = obstacle;
+    _updateVisibleObstacles();
+  }
+
+  void _handleRealtimeRemoval(String id) {
+    if (!mounted) return;
+    if (_selected.value?.id == id) _closeDetail();
+    _removeObstacle(id);
+  }
+
+  double _currentViewRadius() {
+    const distance = Distance();
+    final camera = _mapController.camera;
+    final radius = distance.as(
+      LengthUnit.Meter,
+      camera.center,
+      camera.visibleBounds.northEast,
+    );
+    return radius.isFinite && radius > 0 ? radius : 1;
+  }
+
+  void _syncRealtimeArea() {
+    if (!mounted) return;
+    final camera = _mapController.camera;
+    final radius = _currentViewRadius() * AppConstants.loadBufferFactor;
+    _realtime.updateArea(camera.center, radius.round());
   }
 
   void _showMessage(String message) {
@@ -433,10 +657,7 @@ class _MapHomePageState extends State<MapHomePage> {
   /// Aumenta (+) ou diminui (−) o zoom mantendo o centro atual.
   void _zoomBy(double delta) {
     final camera = _mapController.camera;
-    final newZoom = (camera.zoom + delta)
-        .clamp(AppConstants.minZoom, AppConstants.maxZoom)
-        .toDouble();
-    _mapController.move(camera.center, newZoom);
+    _mapController.move(camera.center, camera.zoom + delta);
   }
 
   /// Abre o formulário e ESPERA a resposta: se a pessoa registrou um
@@ -450,16 +671,14 @@ class _MapHomePageState extends State<MapHomePage> {
     if (result is! Obstacle || !mounted) return;
     final created = result; // aqui o Dart já sabe que é um Obstacle
 
-    // Este aparelho é o autor do pino: não vai responder sobre ele.
-    await _myActivity.markMine(created.id);
-    if (!mounted) return;
-
     setState(() => _categoryFilter = null); // garante que o pino novo apareça
     _mapController.move(created.position, AppConstants.defaultZoom);
+    _upsertObstacle(created);
 
     // Pede a lista de novo: o "servidor" já tem o obstáculo novo.
     await _refreshObstacles(force: true);
     if (!mounted) return;
+    _syncRealtimeArea();
     _showMessage('Obstáculo registrado. Obrigado por ajudar!');
   }
 
@@ -546,6 +765,18 @@ class _MapHomePageState extends State<MapHomePage> {
     );
   }
 
+  /// Menor zoom em que o mundo ainda cobre a tela inteira. Abaixo disso o
+  /// flutter_map desenharia cópias do planeta lado a lado (o "mapa duplicado").
+  ///
+  /// Em Web Mercator cada nível de zoom dobra o mundo: 256 * 2^zoom pixels.
+  /// Logo, o mundo cabe na tela quando `256 * 2^zoom >= maior lado da tela`.
+  static double _minZoomFor(Size viewport) {
+    final largestSide = math.max(viewport.width, viewport.height);
+    final zoom = math.log(largestSide / AppConstants.tileSize) / math.ln2;
+    // +0.001 evita que arredondamentos deixem uma fresta com o mundo repetido.
+    return zoom <= 0 ? 0 : zoom + 0.001;
+  }
+
   Widget _buildMap() {
     return FlutterMap(
       mapController: _mapController,
@@ -555,8 +786,14 @@ class _MapHomePageState extends State<MapHomePage> {
           AppConstants.fallbackLng,
         ),
         initialZoom: AppConstants.defaultZoom,
-        minZoom: AppConstants.minZoom,
-        maxZoom: AppConstants.maxZoom,
+        // Limites de zoom. Abaixo do mínimo o mundo deixa de cobrir a tela e
+        // o mapa começaria a repetir; acima do máximo os tiles só seriam
+        // ampliados (borrados), então travamos no último zoom nativo.
+        minZoom: _minZoomFor(MediaQuery.sizeOf(context)),
+        maxZoom: MapTiles.maxNativeZoom.toDouble(),
+        // Mantém as bordas da câmera dentro do mundo. Isso limita o zoom out
+        // ao ponto em que o planeta inteiro cabe na tela, sem repetir mapas.
+        cameraConstraint: CameraConstraint.contain(bounds: _worldBounds),
         // Gestos permitidos: arrastar, inércia, PINÇA (zoom e mover com 2
         // dedos) e toque duplo para dar zoom. A rotação fica de fora.
         interactionOptions: const InteractionOptions(
@@ -571,6 +808,8 @@ class _MapHomePageState extends State<MapHomePage> {
         onMapReady: () {
           _refreshObstacles(force: true); // primeira busca (área inicial)
           _locateUser(silent: true);
+          unawaited(_realtime.connect());
+          _syncRealtimeArea();
         },
         // Toda vez que o mapa mexe, vemos se precisa buscar mais.
         onPositionChanged: _onCameraChanged,
@@ -623,26 +862,25 @@ class _MapHomePageState extends State<MapHomePage> {
             maxWidth: MediaQuery.sizeOf(context).width * 0.8,
           ),
           child: RichAttributionWidget(
-              alignment: AttributionAlignment.bottomLeft,
-              showFlutterMapAttribution: false,
-              attributions: [
-                TextSourceAttribution(
-                  'OpenStreetMap contributors',
-                  onTap: () => launchUrl(
-                    Uri.parse('https://openstreetmap.org'),
-                    mode: LaunchMode.externalApplication,
-                  ),
+            alignment: AttributionAlignment.bottomLeft,
+            showFlutterMapAttribution: false,
+            attributions: [
+              TextSourceAttribution(
+                'OpenStreetMap contributors',
+                onTap: () => launchUrl(
+                  Uri.parse('https://openstreetmap.org'),
+                  mode: LaunchMode.externalApplication,
                 ),
-                TextSourceAttribution(
-                  'CARTO',
-                  onTap: () => launchUrl(
-                    Uri.parse('https://carto.com/attributions'),
-                    mode: LaunchMode.externalApplication,
-                  ),
+              ),
+              TextSourceAttribution(
+                'CARTO',
+                onTap: () => launchUrl(
+                  Uri.parse('https://carto.com/attributions'),
+                  mode: LaunchMode.externalApplication,
                 ),
-              ],
-            ),
-
+              ),
+            ],
+          ),
         ),
       ],
     );
