@@ -133,6 +133,10 @@ class _MapHomePageState extends State<MapHomePage> {
   LatLng? _userLocation; // null = ainda não sabemos onde a pessoa está
   bool _isLocating = false;
 
+  // Acompanha o GPS em tempo real e mantém o marcador atualizado.
+  StreamSubscription<LatLng>? _locationSubscription;
+  bool _centeredOnFirstFix = false;
+
   @override
   void initState() {
     super.initState();
@@ -143,6 +147,7 @@ class _MapHomePageState extends State<MapHomePage> {
   @override
   void dispose() {
     _cameraTimer?.cancel();
+    unawaited(_locationSubscription?.cancel());
     unawaited(_realtimeSubscription?.cancel());
     unawaited(_realtime.dispose());
     _isVoting.dispose();
@@ -154,10 +159,7 @@ class _MapHomePageState extends State<MapHomePage> {
   // ---------------------------------------------------------------- ações
 
   /// Busca a posição pelo GPS e leva a câmera até ela.
-  ///
-  /// [silent] = true: não mostra mensagem de erro (usado na abertura do app,
-  /// para não incomodar; o mapa simplesmente fica em Cuiabá).
-  Future<void> _locateUser({bool silent = false}) async {
+  Future<void> _locateUser() async {
     if (_isLocating) return; // evita toques repetidos
     setState(() => _isLocating = true);
 
@@ -169,12 +171,50 @@ class _MapHomePageState extends State<MapHomePage> {
       if (!mounted) return;
       setState(() => _userLocation = position);
       _mapController.move(position, AppConstants.defaultZoom);
+
+      // Se o rastreamento tinha parado (ex.: GPS religado), volta a acompanhar.
+      _startLocationTracking();
     } on LocationException catch (error) {
       if (!mounted) return;
-      if (!silent) _showLocationError(error);
+      _showLocationError(error);
     } finally {
       if (mounted) setState(() => _isLocating = false);
     }
+  }
+
+  /// Acompanha o GPS em tempo real e mantém o marcador "Você está aqui"
+  /// atualizado enquanto a pessoa se desloca. Na primeira posição recebida,
+  /// centraliza a câmera no usuário.
+  void _startLocationTracking() {
+    if (_locationSubscription != null) return;
+
+    late final StreamSubscription<LatLng> subscription;
+    subscription = _locationService.getPositionStream().listen(
+      (position) {
+        if (!mounted) return;
+        setState(() => _userLocation = position);
+
+        if (!_centeredOnFirstFix) {
+          _centeredOnFirstFix = true;
+          _mapController.move(position, AppConstants.defaultZoom);
+        }
+      },
+      onError: (Object error) {
+        // Sem GPS/permissão o marcador simplesmente não é atualizado; o botão
+        // de localizar mostra o motivo quando a pessoa tocar nele.
+        debugPrint('Rastreamento de localização indisponível: $error');
+        if (identical(_locationSubscription, subscription)) {
+          _locationSubscription = null;
+        }
+        unawaited(subscription.cancel());
+      },
+      onDone: () {
+        if (identical(_locationSubscription, subscription)) {
+          _locationSubscription = null;
+        }
+      },
+    );
+    _locationSubscription = subscription;
   }
 
   void _showLocationError(LocationException error) {
@@ -807,7 +847,7 @@ class _MapHomePageState extends State<MapHomePage> {
         // (chamar _mapController.move no initState daria erro)
         onMapReady: () {
           _refreshObstacles(force: true); // primeira busca (área inicial)
-          _locateUser(silent: true);
+          _startLocationTracking(); // GPS em tempo real + primeira centralização
           unawaited(_realtime.connect());
           _syncRealtimeArea();
         },

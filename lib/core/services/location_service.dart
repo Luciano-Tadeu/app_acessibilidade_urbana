@@ -28,6 +28,44 @@ class LocationException implements Exception {
 class LocationService {
   /// Devolve a posição atual ou lança [LocationException].
   Future<LatLng> getCurrentPosition() async {
+    await _ensureReady();
+
+    // Pede a posição ao GPS (limite de 10 s).
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 10),
+        ),
+      );
+      return LatLng(position.latitude, position.longitude);
+    } catch (_) {
+      throw const LocationException(
+        LocationFailure.unavailable,
+        'Não foi possível obter sua localização. Tente novamente.',
+      );
+    }
+  }
+
+  /// Acompanha a posição do aparelho em tempo real.
+  ///
+  /// Emite uma nova posição sempre que o aparelho se desloca pelo menos
+  /// [distanceFilterMeters] metros. Quando o GPS está desligado ou sem
+  /// permissão, o erro chega pelo `onError` do stream como
+  /// [LocationException].
+  Stream<LatLng> getPositionStream({int distanceFilterMeters = 10}) async* {
+    await _ensureReady();
+
+    yield* Geolocator.getPositionStream(
+      locationSettings: LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: distanceFilterMeters,
+      ),
+    ).map((position) => LatLng(position.latitude, position.longitude));
+  }
+
+  /// Garante que o GPS está ligado e que o app tem permissão de localização.
+  Future<void> _ensureReady() async {
     // 1) O GPS do aparelho está ligado?
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationException(
@@ -53,22 +91,6 @@ class LocationService {
         LocationFailure.permissionDeniedForever,
         'A permissão de localização está bloqueada. '
         'Libere nos ajustes do aparelho.',
-      );
-    }
-
-    // 3) Pede a posição ao GPS (limite de 10 s).
-    try {
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
-      );
-      return LatLng(position.latitude, position.longitude);
-    } catch (_) {
-      throw const LocationException(
-        LocationFailure.unavailable,
-        'Não foi possível obter sua localização. Tente novamente.',
       );
     }
   }
