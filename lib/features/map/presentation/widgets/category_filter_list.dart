@@ -47,6 +47,7 @@ class CategoryFilterList extends StatelessWidget {
           itemBuilder: (context, index) {
             if (index == 0) {
               return _Option(
+                icon: Icons.apps,
                 label: FilterBar.allCategoriesLabel,
                 isSelected: selected == null,
                 onTap: () => onSelected(null),
@@ -54,6 +55,7 @@ class CategoryFilterList extends StatelessWidget {
             }
             final category = categories[index - 1];
             return _Option(
+              icon: category.icon,
               label: category.label,
               isSelected: category == selected,
               onTap: () => onSelected(category),
@@ -67,11 +69,13 @@ class CategoryFilterList extends StatelessWidget {
 
 class _Option extends StatelessWidget {
   const _Option({
+    required this.icon,
     required this.label,
     required this.isSelected,
     required this.onTap,
   });
 
+  final IconData icon;
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
@@ -91,6 +95,8 @@ class _Option extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
+                Icon(icon, color: scheme.onPrimary, size: 22),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     label,

@@ -30,6 +30,7 @@ class FilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final label = selectedCategory?.label ?? allCategoriesLabel;
+    final icon = selectedCategory?.icon ?? Icons.apps;
 
     return Row(
       children: [
@@ -70,6 +71,8 @@ class FilterBar extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 20, right: 16),
                     child: Row(
                       children: [
+                        Icon(icon, color: scheme.onPrimary, size: 24),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             label,

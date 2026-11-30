@@ -22,11 +22,12 @@ abstract final class ApiConstants {
   static const Duration receiveTimeout = Duration(seconds: 20);
   static const Duration sendTimeout = Duration(seconds: 30); // upload de foto
   static const String votedObstacles = '/ocorrencias/validacoes';
-  
+
   // Endpoints (conforme o README do backend)
   static const String health = '/saude/banco';
   static const String photos = '/fotos';
   static const String obstacles = '/ocorrencias';
+  static const String account = '/conta';
   static String obstacleVote(String id) => '/ocorrencias/$id/validacoes';
   static const String webSocketPath = '/ws';
 

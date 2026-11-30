@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/constants/app_routes.dart';
 import '../../data/device_auth_repository.dart';
@@ -38,8 +37,10 @@ class _SplashPageState extends State<SplashPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
     return Scaffold(
-      backgroundColor: AppColors.bgPrincipal,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Center(
         child: Semantics(
           label: 'Carregando ${AppConstants.appName}',
@@ -53,27 +54,29 @@ class _SplashPageState extends State<SplashPage> {
                 fit: BoxFit.contain,
               ),
               const SizedBox(height: 16),
-              const Text.rich(
+              Text.rich(
                 TextSpan(
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.w800,
                   ),
                   children: [
                     TextSpan(
-                      text: 'Urb', // Ex: primeira metade de AppConstants.appName
-                      style: TextStyle(color: AppColors.alertHover),
+                      text:
+                          'Urb', // Ex: primeira metade de AppConstants.appName
+                      style: TextStyle(color: scheme.tertiary),
                     ),
                     TextSpan(
-                      text: 'Inclusiva', // Ex: segunda metade de AppConstants.appName
-                      style: TextStyle(color: AppColors.brandPrimary), // Sua segunda cor
+                      text:
+                          'Inclusiva', // Ex: segunda metade de AppConstants.appName
+                      style:
+                          TextStyle(color: scheme.primary), // Sua segunda cor
                     ),
                   ],
                 ),
               ),
-
               const SizedBox(height: 32),
-              const CircularProgressIndicator(color: AppColors.alertAction),
+              CircularProgressIndicator(color: scheme.tertiary),
             ],
           ),
         ),

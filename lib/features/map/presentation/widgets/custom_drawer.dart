@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../../core/constants/app_colors.dart';
 import '../../../../core/widgets/status_bar_cap.dart';
 
 /// Menu lateral: logo, "Configurações do App" e "Sair".
@@ -16,10 +17,6 @@ class CustomDrawer extends StatelessWidget {
 
   final VoidCallback onSettingsTap;
   final VoidCallback onExitTap;
-
-  // Laranja ESCURO para o "Sair". O laranja claro do Figma tem contraste de
-  // cerca de 3:1 sobre o fundo claro; o mínimo recomendado é 4,5:1.
-  static const Color _exitColor = Color(0xFFB8470A);
 
   /// Fecha o menu e depois executa a ação do item.
   void _closeThen(BuildContext context, VoidCallback action) {
@@ -74,11 +71,13 @@ class CustomDrawer extends StatelessWidget {
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                     minVerticalPadding: 16,
-                    leading:
-                        const Icon(Icons.power_settings_new, color: _exitColor),
+                    leading: const Icon(
+                      Icons.power_settings_new,
+                      color: AppColors.exitAction,
+                    ),
                     title: Text(
                       'Sair',
-                      style: titleStyle?.copyWith(color: _exitColor),
+                      style: titleStyle?.copyWith(color: AppColors.exitAction),
                     ),
                     onTap: () => _closeThen(context, onExitTap),
                   ),

@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 /// As 11 categorias fixas de obstáculo (lista fechada, slides 4 e 5).
 ///
 /// Fonte única: usada no filtro do mapa, no formulário de registro e no
@@ -20,6 +22,21 @@ enum ObstacleCategory {
 
   final String apiValue;
   final String label;
+
+  /// Ícone que representa a categoria (usado no filtro).
+  IconData get icon => switch (this) {
+        brokenSidewalk => Icons.texture,
+        tactileFloor => Icons.grid_on,
+        missingRamp => Icons.accessible,
+        badRamp => Icons.ramp_right,
+        highStep => Icons.stairs,
+        fixedObstacle => Icons.block,
+        temporaryBlock => Icons.construction,
+        soundSignal => Icons.traffic,
+        dangerousGrate => Icons.grid_4x4,
+        roadWork => Icons.engineering,
+        other => Icons.report_problem,
+      };
 
   /// Converte o valor vindo da API; retorna `null` se for desconhecido.
   static ObstacleCategory? fromApiValue(String? value) {

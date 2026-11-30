@@ -4,7 +4,7 @@ Aplicativo mobile do **UrbInclusiva**, plataforma colaborativa de mapeamento de 
 
 Este repositório contém **apenas o app Flutter**. A API FastAPI fica no repositório `back_acessibilidade_urbana`.
 
-> O nome do pacote Dart ainda é o placeholder `nome_do_seu_projeto`. Alterá-lo exige atualizar os imports e o arquivo `test/widget_test.dart`.
+> O nome do pacote Dart ainda é o placeholder `nome_do_seu_projeto`. Alterá-lo exige atualizar as referências `package:nome_do_seu_projeto/...` nos testes; o código em `lib/` usa imports relativos.
 
 ---
 
@@ -45,6 +45,8 @@ Este repositório contém **apenas o app Flutter**. A API FastAPI fica no reposi
 | Identidade do aparelho | `android_id`, `device_info_plus` |
 | Variáveis de ambiente | `flutter_dotenv` e `--dart-define-from-file` |
 
+> O `requirements.txt` na raiz é apenas um inventário de referência das dependências; a fonte oficial é o `pubspec.yaml` (com versões travadas em `pubspec.lock`).
+
 ---
 
 ## Arquitetura
@@ -56,7 +58,7 @@ O projeto segue o padrão **Feature-First**: cada funcionalidade tem suas própr
 - `core/`: constantes, tema, cliente HTTP, localização e utilitários.
 - `main.dart`: ponto de entrada, rotas e injeção de dependências via `Provider`.
 
-As telas conhecem apenas as **interfaces** dos repositórios (`ObstacleRepository`, `ReportRepository`, `ValidationRepository`). A implementação real (`Api*Repository`) é escolhida no `main.dart`. Existem implementações mock para desenvolvimento offline.
+As telas conhecem apenas as **interfaces** dos repositórios (`ObstacleRepository`, `ReportRepository`, `ValidationRepository`, `AccountRepository`). Hoje o `main.dart` injeta as implementações `Api*Repository`; existem implementações mock no repositório, mas a configuração atual não as utiliza.
 
 ---
 
@@ -68,7 +70,7 @@ lib/
 ├── core/
 │   ├── constants/
 │   │   ├── api_constants.dart        # URLs, timeouts e header X-Device-Id
-│   │   ├── app_colors.dart           # Paleta de alto contraste
+│   │   ├── app_colors.dart           # Paleta padrão + cores de alto contraste
 │   │   ├── app_constants.dart        # Constantes do mapa, cache e splash
 │   │   ├── app_routes.dart           # Nomes das rotas
 │   │   ├── map_tiles.dart            # Tiles OSM/CARTO e zoom nativo
@@ -80,11 +82,11 @@ lib/
 │   ├── services/
 │   │   └── location_service.dart     # GPS + permissões
 │   ├── theme/
-│   │   ├── app_theme.dart            # ThemeData claro
+│   │   ├── app_theme.dart            # Temas claro e alto contraste
 │   │   └── text_scale.dart           # Limites do tamanho de texto
 │   ├── utils/
 │   │   ├── date_formatter.dart
-│   │   └── hash_util.dart            # SHA-256 (atualmente sem uso no app)
+│   │   └── hash_util.dart            # SHA-256 local (comparação de autoria)
 │   └── widgets/
 │       ├── status_bar_cap.dart
 │       └── status_bar_scaffold.dart
@@ -98,7 +100,7 @@ lib/
     │   │   ├── api_validation_repository.dart
     │   │   ├── map_realtime_service.dart
     │   │   ├── mock_obstacle_repository.dart
-    │   │   ├── my_activity_store.dart
+    │   │   ├── my_activity_store.dart    # legado (sem uso; votos vêm da API)
     │   │   ├── obstacle_repository.dart
     │   │   ├── validation_repository.dart
     │   │   └── models/{obstacle.dart,vote_result.dart}
@@ -113,9 +115,10 @@ lib/
     │   ├── data/models/new_report.dart
     │   └── presentation/pages/report_form_page.dart
     └── settings/
+        ├── data/{account_repository,api_account_repository}.dart
         └── presentation/
-            ├── controllers/text_size_controller.dart
-            └── pages/settings_page.dart
+            ├── controllers/{high_contrast_controller,text_size_controller}.dart
+            └── pages/{delete_account_page,settings_page}.dart
 ```
 
 ---
@@ -129,10 +132,10 @@ Não há login nem cadastro.
 1. `DeviceAuthRepository` tenta ler o ID nativo:
    - Android: `ANDROID_ID`;
    - iOS: `identifierForVendor`;
-   - fallback: UUID aleatório salvo em `shared_preferences`.
+   - fallback: ID hexadecimal aleatório de 32 caracteres salvo em `shared_preferences`.
 2. O ID original é enviado no header `X-Device-Id` em toda requisição.
 3. O backend calcula o SHA-256 e grava apenas o hash de 64 caracteres.
-4. `HashUtil.sha256Hex` existe no app, mas **não é usado** hoje. O hash é responsabilidade do backend.
+4. O app também calcula o SHA-256 localmente (`HashUtil`) para comparar com o `device_hash` devolvido pela API e reconhecer os próprios pinos. Esse hash local não é enviado.
 
 ### Abertura do app
 
@@ -142,13 +145,14 @@ Não há login nem cadastro.
 
 ### Mapa
 
-1. Abre centralizado em Cuiabá (`fallbackLat`/`fallbackLng`) e tenta localizar o usuário em silêncio.
-2. Faz a primeira busca de obstáculos e conecta o WebSocket.
-3. A cada movimento da câmera, espera 500 ms (`cameraSettleDelay`) e então:
+1. Abre centralizado em Cuiabá (`fallbackLat`/`fallbackLng`) e inicia o rastreamento contínuo da localização (`getPositionStream`, a cada 10 m).
+2. No primeiro fix de GPS, centraliza a câmera no usuário; depois disso, só atualiza o marcador. O botão de localização recentraliza sob demanda.
+3. Faz a primeira busca de obstáculos e conecta o WebSocket.
+4. A cada movimento da câmera, espera 500 ms (`cameraSettleDelay`) e então:
    - recalcula os pinos visíveis;
    - decide se precisa buscar novamente;
    - atualiza a área do WebSocket.
-4. O usuário pode filtrar por categoria, abrir detalhes de um pino, votar, registrar novo obstáculo, abrir configurações ou sair.
+5. O usuário pode filtrar por categoria, abrir detalhes de um pino, votar, registrar novo obstáculo, abrir configurações ou sair.
 
 ### Registro de obstáculo
 
@@ -163,17 +167,22 @@ Não há login nem cadastro.
 ### Votação "Ainda está aí?"
 
 1. O painel do pino mostra os botões apenas para quem pode votar.
-2. `MyActivityStore` guarda localmente os pinos que este aparelho registrou e em que já votou.
-3. `POST /ocorrencias/{id}/validacoes` envia `{"still_exists": true|false}`.
-4. Regras do backend:
+2. Os pinos criados por este aparelho são reconhecidos comparando o `device_hash` da ocorrência com o SHA-256 local do `X-Device-Id`.
+3. `GET /ocorrencias/validacoes` devolve os IDs em que este aparelho já votou; a lista é mantida em memória (`_votedIds`).
+4. `POST /ocorrencias/{id}/validacoes` envia `{"still_exists": true|false}`.
+5. Regras do backend:
    - autor recebe `403`;
    - pino inexistente/removido recebe `404`;
    - dois votos "não está mais" de aparelhos diferentes removem o pino.
-5. Se a resposta indicar `ocorrencia_ativa == false`, o pino sai do cache e do mapa.
+6. Se a resposta indicar `ocorrencia_ativa == false`, o pino sai do cache e do mapa.
 
 ### Configurações
 
 `TextSizeController` controla o tamanho do texto entre `0.85` e `1.6`, persistido em `shared_preferences`. O fator é multiplicado pelo tamanho de fonte do sistema e aplicado globalmente via `MediaQuery` no `main.dart`.
+
+`HighContrastController` controla o switch "Alto contraste", também persistido. Quando ligado, o `main.dart` troca o `ThemeData` para `AppTheme.highContrast` (fundo branco, texto preto e bordas espessas).
+
+O botão "Excluir conta e dados" abre `DeleteAccountPage`. A confirmação chama `DELETE /conta`; o backend apaga o usuário e, por cascade, os pinos e validações, além de agendar a remoção das fotos do bucket. Em caso de sucesso, o app fecha com `SystemNavigator.pop()`. Ao reabrir, o mesmo `device_id` recria a conta automaticamente, mas sem os dados antigos.
 
 ---
 
@@ -208,8 +217,8 @@ Outros detalhes:
 - `_requestId` descarta respostas antigas que chegam depois de uma busca mais nova.
 - O cache é podado por distância e, se necessário, pelos `maxCachedPins` mais próximos.
 - O filtro de categoria é aplicado no cliente sobre o cache. O backend aceita `categorias`, mas o app ainda não envia esse parâmetro.
-- Não há `minZoom`/`maxZoom` fixos. A câmera usa `CameraConstraint.contain` com os limites do mundo Web Mercator: o zoom para de afastar quando o planeta inteiro cabe na tela e o mapa não repete várias cópias lado a lado.
-- `MapTiles.maxNativeZoom` apenas controla a ampliação dos tiles; não limita o zoom do usuário.
+- O `minZoom` é calculado para o mundo caber na tela, e a câmera usa `CameraConstraint.contain` com os limites do mundo Web Mercator: o zoom para de afastar quando o planeta inteiro cabe na tela e o mapa não repete várias cópias lado a lado.
+- O `maxZoom` é `MapTiles.maxNativeZoom` (18 com CARTO, 19 com OSM), então o gesto de zoom para nesse nível. `maxNativeZoom` também define até onde há tiles nativos; acima disso o `flutter_map` ampliaria o último tile, mas o `maxZoom` impede.
 
 ---
 
@@ -318,13 +327,15 @@ iOS (`ios/Runner/Info.plist`):
 | Criar ocorrência | `POST` | `/ocorrencias` | enviado pelo interceptor | sim |
 | Buscar por raio | `GET` | `/ocorrencias` | enviado pelo interceptor | sim |
 | Votar | `POST` | `/ocorrencias/{id}/validacoes` | enviado pelo interceptor | sim |
+| Consultar votos do aparelho | `GET` | `/ocorrencias/validacoes` | enviado pelo interceptor | sim |
+| Excluir conta e dados | `DELETE` | `/conta` | enviado pelo interceptor | sim |
 | Tempo real | `WS` | `/ws` | não (WebSocket não usa o Dio) | sim |
 
 Observações:
 
 - O interceptor adiciona `X-Device-Id` em **todas** as requisições, inclusive nas rotas que o backend não exige.
 - `GET /ocorrencias` envia `lat`, `lng` e `raio_m`. O backend limita a resposta a 300 itens.
-- O backend também expõe `GET /ocorrencias/validacoes` e `GET /saude/dispositivo`; o app ainda não consome essas rotas.
+- `GET /saude/dispositivo` existe no backend, mas o app ainda não o consome.
 - Erros HTTP são convertidos em `ApiException` com mensagens em português (`api_exception.dart`).
 
 ---
@@ -345,7 +356,7 @@ Observações:
 }
 ```
 
-`Obstacle.fromJson` lê `id`, `category`, `latitude`, `longitude`, `photo_url` e `created_at`. O campo `device_hash` é ignorado pelo app.
+`Obstacle.fromJson` lê `id`, `category`, `latitude`, `longitude`, `photo_url`, `created_at` e `device_hash`. O hash é usado apenas para reconhecer os pinos criados por este aparelho.
 
 ### `NewReport`
 
@@ -365,12 +376,12 @@ As 11 categorias fixas estão em `ObstacleCategory` e usam o `apiValue` (slug) n
 
 ## Acessibilidade e design
 
-- Paleta de alto contraste definida em `app_colors.dart` e aplicada via `ThemeData`.
+- Paleta padrão definida em `app_colors.dart` e aplicada via `ThemeData`.
 - Alvos de toque com no mínimo 48x48 dp nos temas de botões.
-- `Semantics` em ícones, botões e imagens relevantes.
+- `Semantics` explícito em pontos-chave (splash, localização, marcadores, filtros, campo de localização e upload); o restante da semântica vem dos widgets Material.
 - Layout adapta o painel do pino quando o texto está ampliado.
 - Controle de tamanho de texto de 85% a 160%, persistido e combinado com a escala do sistema.
-- Tema único claro no momento; a paleta escura existe em `AGENTS.md` como referência, mas não está aplicada no `AppTheme`.
+- Modo de alto contraste alternável em Configurações (`AppTheme.highContrast`), persistido; não há tema escuro.
 
 ---
 
@@ -378,17 +389,18 @@ As 11 categorias fixas estão em `ObstacleCategory` e usam o `apiValue` (slug) n
 
 - `flutter analyze`: atualmente sem issues.
 - `flutter test`: existe um teste de smoke em `test/widget_test.dart` que monta o app e termina antes do timer de 1,2 s da splash. O `flutter_test` acusa `A Timer is still pending even after the widget tree was disposed`. É uma falha pré-existente de ciclo de vida do teste, não do mapa ou do WebSocket.
-- Correção sugerida: testar a `SplashPage` isoladamente, com um `FakeDeviceAuthRepository` e uma rota `/map` falsa, avançando `AppConstants.splashDuration` com `tester.pump`.
+- `flutter test test/delete_account_page_test.dart`: valida que o botão de confirmação chama `AccountRepository.deleteAccount`.
+- Correção sugerida para o smoke: testar a `SplashPage` isoladamente, com um `FakeDeviceAuthRepository` e uma rota `/map` falsa, avançando `AppConstants.splashDuration` com `tester.pump`.
 
 ---
 
 ## Limitações e próximos passos
 
-- O filtro por categoria é client-side sobre os 300 pinos mais próximos. O backend já aceita `categorias`; enviar o filtro na busca reduziria resultados incompletos.
+- O filtro por categoria é client-side sobre os 300 pinos mais próximos. O backend já aceita `categorias`; enviar o filtro na busca reduziria resultados incompletos (aceito no MVP).
 - O backend ainda devolve no máximo 300 itens por consulta; o app mitiga com cache e novas buscas conforme o mapa se move.
 - `nearbyRadiusMeters` e `mapRefreshInterval` em `app_constants.dart` são constantes legadas sem uso.
-- `HashUtil` não é usado; o backend é quem aplica SHA-256.
-- `AGENTS.md` e `PASTAS.md` descrevem uma estrutura antiga e têm problemas de codificação; este README reflete o código atual.
+- `MyActivityStore` também é legado: a fonte de verdade dos votos agora é a API.
+- `PASTAS.md` descreve uma estrutura antiga; este README reflete o código atual.
 - iOS ainda não declara permissões de câmera/galeria.
 - O WebSocket do backend é mantido em memória; a API deve rodar com um único worker.
 - Não há tratamento de reconexão visual explícito no mapa além do refetch automático.
@@ -398,4 +410,4 @@ As 11 categorias fixas estão em `ObstacleCategory` e usam o `apiValue` (slug) n
 ## Documentos relacionados
 
 - Backend: `../back_acessibilidade_urbana/README.md`.
-- Histórico técnico desta rodada: `alteracoes.md` (neste repositório) e `../back_acessibilidade_urbana/alteracoes.md`.
+- Histórico técnico desta rodada: `alteracoes.md` (neste repositório).
